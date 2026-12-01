@@ -11,6 +11,7 @@ import com.example.domain.model.SessionKind
 import com.example.domain.model.StudyMinutes
 import com.example.domain.model.UnderstandingRating
 import com.example.domain.srs.MedScheduler
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -61,6 +62,15 @@ class ReviewDayAndMinutesTest {
     /** What a pure replay must reproduce: the schedule and the memory state. */
     private fun scheduleOf(u: StudyUnitEntity) = listOf(u.stability, u.difficulty, u.lastReviewedAt, u.modelDueAt, u.nextReviewAt,
         u.understandingDueAt, u.reviewCount, u.lapseCount, u.currentIntervalDays, u.state)
+
+    @Test fun `the observable topic history follows saved order when the wall clock moves backwards`() = runBlocking {
+        val id = topic()
+        val first = rate(id, now - 10 * day)
+        val second = rate(id, now - 5 * day)
+        val third = rate(id, now - 20 * day) // saved last, but its entered date is earlier
+        val displayed = db.reviewLogDao().getLogsForUnit(id).first()
+        assertEquals(listOf(third.id, second.id, first.id), displayed.map { it.id })
+    }
 
     @Test fun `a rating saved for yesterday counts from yesterday and records when it was saved`() = runBlocking {
         val id = topic()
