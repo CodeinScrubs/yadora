@@ -62,8 +62,9 @@ class RatingScreenRedesignTest {
                 }
             }
         }
-        waitForText(EnglishStrings.ratingGoodMeaning)
-        compose.onNodeWithText(EnglishStrings.ratingGoodMeaning).performClick()
+        waitForText("How difficult was this topic?")
+        // The first-study flow uses difficulty labels (Easy / Medium / Hard), not recall grades.
+        compose.onNodeWithText("Medium").performClick()
         waitForText(EnglishStrings.understandingNowQuestion)
 
         val expectedDay = ReviewDay.defaultFirstStudyDate(studiedAt, System.currentTimeMillis(), zone)
