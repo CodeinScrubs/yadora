@@ -1672,7 +1672,7 @@ These were decided deliberately. Re-suggesting them wastes a session:
     Ratings are the owner's own judgements (the redesign entry below), not an objective recall test or an exam outcome.
   - **Still kept:** a planner layer or a shadow queue (pilot data first); the 64-step fit window (rarely reached).
   - **Citations:** Eglington & Pavlik 2020 (npj Science of Learning) is real; Price et al. is real (Academic Medicine
-    2025;100(1):94–102), but its "26,258 physicians" could not be confirmed (a related ABFM study reports 16,751). Nothing
+    2025;100(1):94–102), and the 26,258 figure is the randomized baseline cohort; 16,751 is the subset completing the quarter-10 transfer assessment. Nothing
     in the app depends on either.
 - **Thirteen PRs from Codex, 2026-10-07 to 10-09 (#23–#35), merged 2026-10-09** (another agent, on branches under the
   owner's account). Every claim was checked against the code, the numbers recomputed and the citations looked up before
