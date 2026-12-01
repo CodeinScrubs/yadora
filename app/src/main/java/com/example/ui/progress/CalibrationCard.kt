@@ -50,7 +50,7 @@ internal fun calibrationStatsOf(
     return ProgressViewModel.CalibrationStats(
         n = evidence.size,
         predictedPct = Math.round(predicted.average() * 100).toInt(),
-        actualPct = Math.round(recalled.count { it } * 100.0 / evidence.size).toInt(),
+        reportedPct = Math.round(recalled.count { it } * 100.0 / evidence.size).toInt(),
         model = MedScheduler.CURRENT_MODEL.id,
         scale = RecallCalibration.scale(predicted, recalled, Fsrs6Parameters(weights = set.weights)),
     )
