@@ -9,9 +9,9 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ReviewLogDao {
-    // Tie-break by id everywhere two logs can share a millisecond (restored/synthetic data), so
-    // "latest" and display order are deterministic — matching the repository's replay ordering.
-    @Query("SELECT * FROM review_logs WHERE studyUnitId = :unitId ORDER BY reviewedAt DESC, id DESC")
+    // Saved id is the authoritative per-topic sequence. Wall-clock timestamps can go backwards when a device clock
+    // changes or a learner corrects a review date; sorting by reviewedAt would then display a different order from replay.
+    @Query("SELECT * FROM review_logs WHERE studyUnitId = :unitId ORDER BY id DESC")
     fun getLogsForUnit(unitId: Long): Flow<List<ReviewLogEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
