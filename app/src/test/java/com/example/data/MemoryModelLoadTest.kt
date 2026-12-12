@@ -16,6 +16,9 @@ import com.example.ui.i18n.LocalStrings
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.today.DailyPlan
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CompletableDeferred
+import androidx.room.withTransaction
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -61,6 +64,54 @@ class MemoryModelLoadTest {
             currentAuc = 0.70, candidateAuc = 0.73, zScore = 3.0, activatedAt = 1L,
         )
     )
+
+    @Test fun `published weights cannot be mutated by either caller or reader`() {
+        val source = personal.copyOf()
+        val active = MedScheduler.ParameterSet(3, source)
+        MedScheduler.publishMemoryModel(active, mapOf(2L to source, 3L to source), 0.92)
+        val captured = MedScheduler.snapshot()
+        source[20] = 0.2
+        active.weights[20] = 0.3
+        MedScheduler.knownParameterSets.getValue(2)[20] = 0.4
+        MedScheduler.invalidateLibrary()
+        assertEquals(3L, captured.active.id)
+        assertEquals(0.92, captured.calibration, 0.0)
+        assertEquals(0.6, captured.weightsFor(2)[20], 0.0)
+        assertEquals(0.6, captured.weightsFor(3)[20], 0.0)
+        assertTrue(!MedScheduler.snapshot().loaded)
+    }
+
+    @Test fun `a queued refresh cannot revive the model after disable or accept an obsolete preview`() = runBlocking {
+        val id = activeSet()
+        val repo = app.repository
+        val now = System.currentTimeMillis()
+        val unit = topicOn(id, now)
+        repo.refreshMemoryModel(recalibrate = true)
+        val preview = MedScheduler.snapshot()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val writer = async {
+            app.database.withTransaction {
+                repo.useDefaultMemoryModel()
+                entered.complete(Unit)
+                release.await()
+            }
+        }
+        entered.await()
+        val queued = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { repo.refreshMemoryModel() }
+        release.complete(Unit)
+        writer.await()
+        queued.await()
+        assertEquals(0L, MedScheduler.snapshot().active.id)
+        assertEquals(0.6, MedScheduler.snapshot().weightsFor(id)[20], 0.0)
+        val error = runCatching {
+            repo.rateUnit(unit.id, now, com.example.domain.model.MemoryRating.Good,
+                com.example.domain.model.UnderstandingRating.Clear, sessionKind = com.example.domain.model.SessionKind.TOPIC,
+                reviewDurationMs = 200, preview = preview)
+        }.exceptionOrNull()
+        assertTrue(error is com.example.data.repository.MedReviewRepository.StaleModelPreview)
+        assertTrue(app.database.reviewLogDao().getLogsForUnitOnce(unit.id).isEmpty())
+    }
 
     private suspend fun topicOn(set: Long, now: Long): StudyUnitEntity {
         val id = app.repository.insertUnit(

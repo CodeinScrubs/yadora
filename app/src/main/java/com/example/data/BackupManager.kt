@@ -555,6 +555,8 @@ object BackupManager {
             db.reviewLogDao().insertLogs(logs)
             db.eventLogDao().insertAll(events)
             BackupIdentity.preserve(db.openHelper.writableDatabase, identityFloors)
+            // Invalidate open previews before releasing the Room writer, even if the same ids are reused.
+            com.example.domain.srs.MedScheduler.invalidateLibrary()
         } } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -562,7 +564,7 @@ object BackupManager {
             throw NotRestored(e)
         }
         // The scheduler must see the restored weight sets before anything schedules again.
-        runCatching { (context.applicationContext as MedReviewApplication).repository.refreshMemoryModel() }
+        runCatching { (context.applicationContext as MedReviewApplication).repository.refreshMemoryModel(recalibrate = true) }
         // The topic notifications named the old library: a restored file can give one of their ids to another topic, so
         // a tap would open the wrong one. They come back, from the restored library, at the next reminder time.
         runCatching { com.example.notifications.TopicNotifications.cancelAll(context) }
@@ -652,9 +654,8 @@ object BackupManager {
             db.categoryDao().deleteAllSystems()
             // A personal memory model is fitted from the user's reviews: it is their data too.
             db.memoryParameterSetDao().deleteAll()
+            com.example.domain.srs.MedScheduler.invalidateLibrary(com.example.domain.srs.MedScheduler.BASE_RETENTION)
         }
-        com.example.domain.srs.MedScheduler.knownParameterSets = emptyMap()
-        com.example.domain.srs.MedScheduler.activeParameterSet = com.example.domain.srs.MedScheduler.DEFAULT_PARAMETER_SET
         // Stop every scheduled reminder/alarm, a pending test reminder included — there is nothing left to review.
         runCatching { com.example.notifications.NotificationScheduler.cancelAll(context) }
         // Also take down any reminder ALREADY in the shade: its body lists real topic titles, so

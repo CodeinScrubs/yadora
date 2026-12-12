@@ -182,8 +182,7 @@ class AddUnitViewModel(val repository: MedReviewRepository) : ViewModel() {
                             if (row.lastReviewedAt == null) return row
                             // The per-user interval correction, refreshed from the logs right before it is
                             // used — the review session and a rating correction do the same.
-                            runCatching { repository.refreshMemoryModel() }
-                            runCatching { MedScheduler.calibrationScale = repository.recallCalibrationScale() }
+                            repository.refreshMemoryModel(recalibrate = true)
                             // Through the topic's OWN model: a stored stability only means something
                             // together with the model that produced it, and re-deriving the interval on
                             // the wrong curve would set a date the next real review then disagrees with.

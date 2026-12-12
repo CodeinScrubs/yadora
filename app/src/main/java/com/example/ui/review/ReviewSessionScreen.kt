@@ -108,6 +108,7 @@ internal fun previewReturnDays(
     memory: MemoryRating,
     understanding: UnderstandingRating,
     unrepairedStreak: Int,
+    configuration: MedScheduler.MemoryModelSnapshot = MedScheduler.snapshot(),
 ): Double {
     val reviewNumber = MedScheduler.effectiveReviewNumber(unit.reviewCount)
     // Measured as the commit measures it (whole local calendar days on FSRS-6).
@@ -123,6 +124,7 @@ internal fun previewReturnDays(
         model = MedScheduler.CURRENT_MODEL,
         unrepairedStreak = unrepairedStreak,
         parameterSetId = unit.parameterSetId,
+        configuration = configuration,
     )
     val memoryInterval = MedScheduler.fuzzedInterval(
         outcome.intervalDays, outcome.baseIntervalDays, unit.id, unit.reviewCount, isFirstStudy = reviewNumber == 0,
@@ -348,12 +350,8 @@ class ReviewViewModel(
     fun loadNext(unitId: Long = -1L, ignoreLimit: Boolean = false, ahead: Boolean = false) {
         viewModelScope.launch {
             if (dueUnits.isEmpty() && _currentUnit.value == null) {
-                // The per-user interval correction, refreshed once per session from the logs. Read
-                // here and not per review so a value cannot move between a button's preview and its
-                // commit; both read MedScheduler.calibrationScale as it stands for the session.
-                // The weight set first: the calibration pools evidence within the active set only.
-                runCatching { repository.refreshMemoryModel() }
-                runCatching { MedScheduler.calibrationScale = repository.recallCalibrationScale() }
+                // Compute calibration from the same registry that the preview will capture.
+                runCatching { repository.refreshMemoryModel(recalibrate = true) }
                 if (unitId != -1L) {
                     val unit = repository.getUnitById(unitId)
                     if (unit != null) {
@@ -391,6 +389,16 @@ class ReviewViewModel(
      * the preview == commit invariant for every topic that has not yet crossed over. Projection is
      * idempotent, so the commit path re-running it is a no-op.
      */
+    var previewModel by androidx.compose.runtime.mutableStateOf(MedScheduler.snapshot())
+        private set
+
+    private suspend fun projectForPreview(unit: StudyUnitEntity): StudyUnitEntity {
+        val model = MedScheduler.snapshot()
+        val projected = repository.projectOntoCurrentModel(unit, model.active)
+        previewModel = model
+        return projected
+    }
+
     private suspend fun advanceUnit() {
         var shown: StudyUnitEntity? = null
         while (dueUnits.isNotEmpty()) {
@@ -405,7 +413,7 @@ class ReviewViewModel(
             // exists to prevent. A topic whose history cannot be replayed has unreadable data; the
             // honest response is to leave it out of the session, not to schedule it on a curve its
             // state was never measured under.
-            val projected = runCatching { repository.projectOntoCurrentModel(next) }.getOrElse {
+            val projected = runCatching { projectForPreview(next) }.getOrElse {
                 android.util.Log.w("Yadora", "skipping topic ${next.id}: projection failed", it)
                 skippedUnprojectable++
                 // Recorded in the event log so it reaches the analytics export. A projection failure
@@ -447,7 +455,7 @@ class ReviewViewModel(
                 advanceUnit()
                 return@launch
             }
-            val projected = runCatching { repository.projectOntoCurrentModel(fresh) }.getOrNull()
+            val projected = runCatching { projectForPreview(fresh) }.getOrNull()
             if (projected == null) {
                 advanceUnit()
                 return@launch
@@ -585,7 +593,7 @@ class ReviewViewModel(
                 // way to the card that was on screen (fail closed, as advanceUnit does).
                 val restored = repository.getUnitById(historyItem.review.before.id)
                     ?.takeIf { it.deletedAt == null && !it.archived }
-                    ?.let { runCatching { repository.projectOntoCurrentModel(it) }.getOrNull() }
+                    ?.let { runCatching { projectForPreview(it) }.getOrNull() }
                 if (restored != null) {
                     _currentUnit.value = restored
                     // As advanceUnit does for a card it shows: its own split hint and its own time on screen. Both stayed
@@ -650,6 +658,7 @@ class ReviewViewModel(
                 reviewDurationMs = (wallClock - unitShownAt).coerceIn(0L, 30 * 60 * 1000L),
                 studyMinutes = studyMinutes,
                 loggedAt = wallClock,
+                preview = previewModel,
             )
             if (rated == null) {
                 // The topic was deleted (from the Edit screen, say) while it sat on screen: there is nothing to
@@ -689,6 +698,16 @@ class ReviewViewModel(
             savedReason = lastReason
 
             advanceUnit()
+          } catch (changed: com.example.data.repository.MedReviewRepository.StaleModelPreview) {
+            isProcessing = false
+            refreshCurrentUnit()
+            lastReason = when (getApplication<android.app.Application>()
+                .getSharedPreferences("medreview_settings", android.content.Context.MODE_PRIVATE)
+                .getString("app_language", "en")) {
+                "fa" -> "مدل مرور تغییر کرده است. تاریخ جدید را بررسی کن و دوباره ثبت کن."
+                "de" -> "Das Modell hat sich geändert. Prüfe den neuen Termin und speichere erneut."
+                else -> "The model changed. Check the new date and save again."
+            }
           } catch (t: Throwable) {
             // Persistence failed: nothing was counted, the card stays current, and the user sees why
             // instead of the app silently losing (or worse, crashing over) a review.
@@ -1314,7 +1333,7 @@ fun ReviewSessionScreen(
                                 ) {
                                     // The first check-in this answer leads to (with Clear understanding): the learner sees
                                     // what each answer means for the schedule before choosing it.
-                                    val estimate = fromToday(previewReturnDays(currentUnit, reviewTime, rating, UnderstandingRating.Clear, viewModel.currentUnrepairedStreak))
+                                    val estimate = fromToday(previewReturnDays(currentUnit, reviewTime, rating, UnderstandingRating.Clear, viewModel.currentUnrepairedStreak, viewModel.previewModel))
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Text(
                                             when (rating) {
@@ -1383,7 +1402,7 @@ fun ReviewSessionScreen(
                                     val estimate = fromToday(previewReturnDays(
                                         currentUnit, reviewTime, rating,
                                         if (rating == MemoryRating.Forgot) UnderstandingRating.Partial else UnderstandingRating.Clear,
-                                        viewModel.currentUnrepairedStreak,
+                                        viewModel.currentUnrepairedStreak, viewModel.previewModel,
                                     ))
                                     Column(modifier = Modifier.width(88.dp)) {
                                         Text(
@@ -1460,7 +1479,7 @@ fun ReviewSessionScreen(
                                 // earlier of the memory date and the repair deadline, with the commit's own fuzz, from
                                 // the time the review is saved with. Shown counted from today: a review saved for an
                                 // earlier day comes back that much sooner, or is due now.
-                                val shown = fromToday(previewReturnDays(currentUnit, reviewTime, chosenMemory, rating, viewModel.currentUnrepairedStreak))
+                                val shown = fromToday(previewReturnDays(currentUnit, reviewTime, chosenMemory, rating, viewModel.currentUnrepairedStreak, viewModel.previewModel))
                                 val intervalStr = if (shown < 0.5) todayWord else localizedIntervalLabel(shown, strings.languageCode)
                                 Button(
                                     onClick = {

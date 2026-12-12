@@ -223,7 +223,13 @@ class ReviewDayAndMinutesTest {
         rate(id, now - 2 * day, minutes = 60, loggedAt = now)
         val stored = logs(id)
         val json = BackupManager.buildBackupJson(app)
+        val preview = MedScheduler.snapshot()
         BackupManager.restoreFromJson(app, json)
+        val stale = runCatching {
+            repo.rateUnit(id, now, MemoryRating.Good, UnderstandingRating.Clear,
+                sessionKind = SessionKind.TOPIC, reviewDurationMs = 100, preview = preview)
+        }.exceptionOrNull()
+        assertTrue(stale is com.example.data.repository.MedReviewRepository.StaleModelPreview)
         assertEquals("every field back, the new two included", stored, logs(id))
 
         val exported = org.json.JSONObject(AnalyticsExporter.buildJson(app)).getJSONArray("reviewLogs")

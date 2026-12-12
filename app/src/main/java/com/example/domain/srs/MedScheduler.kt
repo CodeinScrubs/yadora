@@ -53,8 +53,9 @@ object MedScheduler {
     const val MAX_RETENTION = 0.99
 
     /** User-chosen desired retention (0.85..0.97), set from Settings at startup; defaults to BASE. */
-    @Volatile
-    var userRetention: Double = BASE_RETENTION
+    var userRetention: Double
+        get() = configuration.retention
+        set(value) = updateModel { it.with(retention = value) }
 
     /**
      * Last line of defence for the retention target. The Settings slider is bounded to 0.85..0.97,
@@ -82,8 +83,9 @@ object MedScheduler {
      * Refreshed from the logs right before anything schedules with it — the start of a review session,
      * the Important toggle's reschedule, a rating correction — and 1.0 until evidence exists.
      */
-    @Volatile
-    var calibrationScale: Double = 1.0
+    var calibrationScale: Double
+        get() = configuration.calibration
+        internal set(value) = updateModel { it.with(calibration = value) }
 
     /**
      * An FSRS-6 weight set: the published defaults (id 0) or one fitted to THIS learner by
@@ -93,7 +95,7 @@ object MedScheduler {
      */
     class ParameterSet(
         val id: Long,
-        val weights: DoubleArray,
+        weights: DoubleArray,
         /**
          * When this set began scheduling (0 for the published defaults). Only reviews after it are prospective
          * evidence about the set: a rating correction replays older rows under the set a topic is on now and
@@ -102,41 +104,78 @@ object MedScheduler {
          */
         val activatedAt: Long = 0L,
     ) {
+        private val vector = weights.copyOf()
+        val weights: DoubleArray get() = vector.copyOf()
+        internal fun sameAs(other: ParameterSet): Boolean =
+            id == other.id && activatedAt == other.activatedAt && vector.contentEquals(other.vector)
+
         init {
-            require(Fsrs6Optimizer.withinBounds(weights)) { "FSRS-6 parameter set $id is outside the reference bounds" }
+            require(Fsrs6Optimizer.withinBounds(vector)) { "FSRS-6 parameter set $id is outside the reference bounds" }
         }
     }
 
     val DEFAULT_PARAMETER_SET = ParameterSet(0L, Fsrs6Parameters.DEFAULT_WEIGHTS)
 
-    /**
-     * The set that schedules NEW reviews. Refreshed from the database right before anything schedules
-     * (`MedReviewRepository.refreshMemoryModel`), like [calibrationScale], so a session never previews
-     * with one set and commits with another.
-     */
-    @Volatile
-    var activeParameterSet: ParameterSet = DEFAULT_PARAMETER_SET
-
-    /** Every non-rejected personal set by id, so a row still on an older set replays under its own weights. */
-    @Volatile
-    var knownParameterSets: Map<Long, DoubleArray> = emptyMap()
-
-    /**
-     * True once `MedReviewRepository.refreshMemoryModel` has loaded the sets in this process. What only READS them (today's
-     * share and its order, Next up, the reminders, the widget) loads them first if nothing has (`ensureMemoryModelLoaded`).
-     */
-    @Volatile
-    var parameterSetsLoaded: Boolean = false
-
-    /** The weights of set [id]. Throws for a set the registry does not hold, so SCHEDULING fails closed. */
-    fun weightsFor(id: Long): DoubleArray {
-        val active = activeParameterSet
-        return when (id) {
-            0L -> Fsrs6Parameters.DEFAULT_WEIGHTS
+    /** Immutable across a suspension. Arrays are copied in both directions, including retired sets.
+     * The repository publishes the registry, active set and calibration in a single volatile write.
+     * No lock is held over Room calls. A library replacement invalidates even an identical set id. */
+    class MemoryModelSnapshot internal constructor(
+        val active: ParameterSet,
+        known: Map<Long, DoubleArray>,
+        val retention: Double,
+        val calibration: Double,
+        val loaded: Boolean,
+        internal val library: Any,
+    ) {
+        private val registry = known.mapValues { it.value.copyOf() }
+        internal fun known() = registry.mapValues { it.value.copyOf() }
+        fun weightsFor(id: Long): DoubleArray = when (id) {
+            0L -> DEFAULT_PARAMETER_SET.weights
             active.id -> active.weights
-            else -> knownParameterSets[id] ?: throw IllegalStateException("unknown FSRS-6 parameter set $id")
+            else -> registry[id]?.copyOf() ?: error("unknown FSRS-6 parameter set $id")
         }
+
+        internal fun with(
+            active: ParameterSet = this.active,
+            known: Map<Long, DoubleArray> = registry,
+            retention: Double = this.retention,
+            calibration: Double = this.calibration,
+            loaded: Boolean = this.loaded,
+        ) = MemoryModelSnapshot(active, known, retention, calibration, loaded, library)
     }
+
+    @Volatile
+    private var configuration = MemoryModelSnapshot(DEFAULT_PARAMETER_SET, emptyMap(), BASE_RETENTION, 1.0, false, Any())
+
+    fun snapshot(): MemoryModelSnapshot = configuration
+
+    @Synchronized
+    private fun updateModel(update: (MemoryModelSnapshot) -> MemoryModelSnapshot) {
+        configuration = update(configuration)
+    }
+
+    internal fun publishMemoryModel(active: ParameterSet, known: Map<Long, DoubleArray>, scale: Double?) =
+        updateModel { old ->
+            old.with(active = active, known = known, loaded = true,
+                calibration = scale ?: if (active.sameAs(old.active)) old.calibration else 1.0)
+        }
+
+    internal fun invalidateLibrary(retention: Double? = null) = updateModel { old ->
+        MemoryModelSnapshot(DEFAULT_PARAMETER_SET, emptyMap(), retention ?: old.retention, 1.0, false, Any())
+    }
+
+    // Single-field setters remain for test fixtures. Production changes the registry through publishMemoryModel.
+    var activeParameterSet: ParameterSet
+        get() = configuration.active
+        internal set(value) = updateModel { it.with(active = value) }
+    var knownParameterSets: Map<Long, DoubleArray>
+        get() = configuration.known()
+        internal set(value) = updateModel { it.with(known = value) }
+    var parameterSetsLoaded: Boolean
+        get() = configuration.loaded
+        internal set(value) = updateModel { it.with(loaded = value) }
+
+    fun weightsFor(id: Long): DoubleArray = configuration.weightsFor(id)
 
     /** [weightsFor] for DRAWING only: an unknown set falls back to the defaults instead of failing a screen. */
     private fun weightsOrDefault(id: Long): DoubleArray =
@@ -383,8 +422,8 @@ object MedScheduler {
      * stops at 0.97) clipped the bump under the normal target, so important topics came back LATER than
      * ordinary ones.
      */
-    fun effectiveRetention(highYield: Boolean): Double {
-        val base = safeRetention(userRetention)
+    fun effectiveRetention(highYield: Boolean, model: MemoryModelSnapshot = snapshot()): Double {
+        val base = safeRetention(model.retention)
         return if (highYield) maxOf(base, (base + 0.03).coerceAtMost(0.97)) else base
     }
 
@@ -556,18 +595,20 @@ object MedScheduler {
         // Replay passes the same-day rule of the policy that produced the log ([floorsSameDayHard]): a row stamped
         // YADORA-8 or earlier keeps py-fsrs 6.3.1's same-day Hard. Live reviews use the current policy's.
         floorSameDayHard: Boolean = true,
+        configuration: MemoryModelSnapshot = snapshot(),
     ): Outcome {
+        val retention = desiredRetentionOverride ?: effectiveRetention(highYield, configuration)
         if (model == MemoryModel.FSRS_6) {
             return reviewFsrs6(
                 stability, difficulty, elapsedDays, memoryRating, understanding,
-                highYield, reviewNumber, desiredRetentionOverride,
+                highYield, reviewNumber, retention,
                 unrepairedStreak = if (backOffRepairClock) unrepairedStreak else 0,
-                calibrationScale = calibrationScaleOverride ?: calibrationScale,
-                weights = weightsFor(parameterSetId ?: activeParameterSet.id),
+                calibrationScale = calibrationScaleOverride ?: configuration.calibration,
+                weights = configuration.weightsFor(parameterSetId ?: configuration.active.id),
                 floorSameDayHard = floorSameDayHard,
             )
         }
-        val p = params(highYield, desiredRetentionOverride)
+        val p = params(highYield, retention)
         val before = MemoryState(stability = stability, difficulty = difficulty)
         val grade = memoryRating.toGrade()
 

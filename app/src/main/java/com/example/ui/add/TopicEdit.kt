@@ -81,8 +81,8 @@ object TopicEdit {
             notes = form.notes,
             source = form.source,
             highYield = form.highYield,
-            studiedAt = if (studyDateChanged && formStudiedAt != null) formStudiedAt else fresh.studiedAt,
-            nextReviewAt = if (nextDateChanged && formNext != null) formNext else fresh.nextReviewAt,
+            studiedAt = if (studyDateChanged) formStudiedAt else fresh.studiedAt,
+            nextReviewAt = if (nextDateChanged) formNext else fresh.nextReviewAt,
             deferredUntil = if (nextDateChanged) formNext else fresh.deferredUntil,
             updatedAt = now,
         )

@@ -132,11 +132,14 @@ class MedReviewRepository(
      * the same reason the FSRS-5 replay skips them: a re-study is not a retrieval and must not earn
      * recall credit. An unrated topic has nothing to project, so it just adopts the new model id.
      */
-    suspend fun projectOntoCurrentModel(unit: StudyUnitEntity): StudyUnitEntity {
-        if (isOnCurrentModel(unit)) return unit
+    suspend fun projectOntoCurrentModel(
+        unit: StudyUnitEntity,
+        target: MedScheduler.ParameterSet = MedScheduler.activeParameterSet,
+    ): StudyUnitEntity {
+        if (isOnCurrentModel(unit, target)) return unit
         val merged = mergedUnitIds()
-        carriedOver(unit, merged)?.let { return it }
-        return projectWithHistory(unit, reviewLogDao.getLogsForUnitOnce(unit.id), merged = unit.id in merged)
+        carriedOver(unit, merged, target)?.let { return it }
+        return projectWithHistory(unit, reviewLogDao.getLogsForUnitOnce(unit.id), merged = unit.id in merged, target = target)
     }
 
     /**
@@ -149,25 +152,28 @@ class MedReviewRepository(
      * curve's numbers do not carry, and a real rating correction still replays the combined history, as its dialog
      * says. Null when the topic is not such a case.
      */
-    private fun carriedOver(unit: StudyUnitEntity, mergedIds: Set<Long>): StudyUnitEntity? =
-        if (!isOnCurrentModel(unit) && MedScheduler.MemoryModel.of(unit.memoryModel) == MedScheduler.CURRENT_MODEL && unit.id in mergedIds) {
-            unit.copy(parameterSetId = MedScheduler.activeParameterSet.id, updatedAt = System.currentTimeMillis())
+    private fun carriedOver(unit: StudyUnitEntity, mergedIds: Set<Long>, target: MedScheduler.ParameterSet = MedScheduler.activeParameterSet): StudyUnitEntity? =
+        if (!isOnCurrentModel(unit, target) && MedScheduler.MemoryModel.of(unit.memoryModel) == MedScheduler.CURRENT_MODEL && unit.id in mergedIds) {
+            unit.copy(parameterSetId = target.id, updatedAt = System.currentTimeMillis())
         } else null
 
     /** On the live model AND the active weight set: nothing to project. */
-    private fun isOnCurrentModel(unit: StudyUnitEntity): Boolean =
+    private fun isOnCurrentModel(unit: StudyUnitEntity, target: MedScheduler.ParameterSet): Boolean =
         MedScheduler.MemoryModel.of(unit.memoryModel) == MedScheduler.CURRENT_MODEL &&
-            unit.parameterSetId == MedScheduler.activeParameterSet.id
+            unit.parameterSetId == target.id
 
     /**
      * The pure half of [projectOntoCurrentModel], taking the history rather than fetching it, so a
      * caller already inside a transaction (merge) can project without collecting a Flow there.
      */
-    private fun projectWithHistory(unit: StudyUnitEntity, history: List<ReviewLogEntity>, merged: Boolean): StudyUnitEntity {
-        if (isOnCurrentModel(unit)) return unit
+    private fun projectWithHistory(
+        unit: StudyUnitEntity, history: List<ReviewLogEntity>, merged: Boolean,
+        target: MedScheduler.ParameterSet = MedScheduler.activeParameterSet,
+    ): StudyUnitEntity {
+        if (isOnCurrentModel(unit, target)) return unit
         // Read ONCE: a refresh landing mid-projection must not split one topic's history across two sets.
         // A personal weight set is projected onto exactly like a new model: by replaying the real history.
-        val target = MedScheduler.activeParameterSet
+        val weights = target.weights
 
         val logs = history.sortedWith(REVIEW_HISTORY_ORDER)
         if (logs.isEmpty()) {
@@ -204,7 +210,7 @@ class MedReviewRepository(
             val highYield = if (log.wasImportantAtReview >= 0) log.wasImportantAtReview == 1 else unit.highYield
             // Each rating keeps the same-day rule of the policy that produced it, exactly as a correction's replay does.
             val floorSameDayHard = MedScheduler.floorsSameDayHard(log.schedulerPolicyVersion.ifEmpty { MedScheduler.POLICY_VERSION })
-            state = MedScheduler.projectStep(state, elapsed, grade, highYield, target.weights, floorSameDayHard)
+            state = MedScheduler.projectStep(state, elapsed, grade, highYield, weights, floorSameDayHard)
             if (grade == MemoryRating.Forgot) lapses++
             reviews++
             lastGradedRating = log.memoryRating
@@ -247,7 +253,9 @@ class MedReviewRepository(
      * does not decode inside the reference bounds is ignored, which leaves the published defaults active, and
      * an active set whose first-rating grades are out of order is retired (PERSONAL_MODEL_RETIRED).
      */
-    suspend fun refreshMemoryModel() {
+    suspend fun refreshMemoryModel(recalibrate: Boolean = false) = database.withTransaction {
+        // Room serializes this read, any retirement and publication with the other model writers.
+        // A refresh cannot read the old registry, suspend, then overwrite a newer one.
         val dao = database.memoryParameterSetDao()
         var rows = dao.getAll()
         // A set adopted before 2026-10-02, when the fit began keeping the first-rating grades in order, or restored from
@@ -275,9 +283,9 @@ class MedReviewRepository(
         }
         val active = rows.lastOrNull { it.status == com.example.data.local.entity.MemoryParameterSetEntity.ACTIVE }
             ?.let { row -> known[row.id]?.let { MedScheduler.ParameterSet(row.id, it, row.activatedAt ?: row.createdAt) } }
-        MedScheduler.knownParameterSets = known
-        MedScheduler.activeParameterSet = active ?: MedScheduler.DEFAULT_PARAMETER_SET
-        MedScheduler.parameterSetsLoaded = true
+        val selected = active ?: MedScheduler.DEFAULT_PARAMETER_SET
+        val scale = if (recalibrate) recallCalibrationScale(selected) else null
+        MedScheduler.publishMemoryModel(selected, known, scale)
     }
 
     /**
@@ -466,7 +474,7 @@ class MedReviewRepository(
                     createdAt = now,
                     status = if (accepted) com.example.data.local.entity.MemoryParameterSetEntity.ACTIVE
                         else com.example.data.local.entity.MemoryParameterSetEntity.REJECTED,
-                    weights = if (accepted && weights != null) com.example.domain.srs.Fsrs6Optimizer.encode(weights) else "",
+                    weights = if (accepted) com.example.domain.srs.Fsrs6Optimizer.encode(weights) else "",
                     comparedWithSetId = if (activeWeights != null) activeRow?.id ?: 0L else 0L,
                     availableReviews = available,
                     trainReviews = report.trainReviews,
@@ -502,8 +510,8 @@ class MedReviewRepository(
         database.withTransaction {
             database.memoryParameterSetDao().retireActive(now)
             database.eventLogDao().insert(com.example.data.local.entity.EventLogEntity(type = "PERSONAL_MODEL_OFF"))
+            refreshMemoryModel(recalibrate = true)
         }
-        refreshMemoryModel()
     }
 
     companion object {
@@ -780,8 +788,7 @@ class MedReviewRepository(
      * most recent real recall reviews under the live model. 1.0 with no evidence. Read at app start
      * and at the start of every review session into `MedScheduler.calibrationScale`.
      */
-    suspend fun recallCalibrationScale(): Double {
-        val set = MedScheduler.activeParameterSet
+    suspend fun recallCalibrationScale(set: MedScheduler.ParameterSet = MedScheduler.activeParameterSet): Double {
         val logs = calibrationEvidence(set)
         return com.example.domain.srs.RecallCalibration.scale(
             predicted = logs.map { it.retrievabilityAtReview }.toDoubleArray(),
@@ -973,10 +980,17 @@ class MedReviewRepository(
         reviewDurationMs: Long,
         studyMinutes: Int = com.example.domain.model.StudyMinutes.NOT_GIVEN,
         loggedAt: Long = now,
+        preview: MedScheduler.MemoryModelSnapshot? = null,
     ): RatedReview? = database.withTransaction {
+        val current = MedScheduler.snapshot()
+        if (preview != null && (preview.library !== current.library || !preview.active.sameAs(current.active))) {
+            throw StaleModelPreview()
+        }
         rateUnitLocked(unitId, now, memoryRating, understandingRating, understandingAsked, methods, questionsCorrect, questionsTotal,
-            sessionKind, reviewDurationMs, studyMinutes, loggedAt)
+            sessionKind, reviewDurationMs, studyMinutes, loggedAt, preview ?: current)
     }
+
+    class StaleModelPreview : IllegalStateException("The scheduling model changed. Refresh the preview.")
 
     private suspend fun rateUnitLocked(
         unitId: Long,
@@ -991,12 +1005,13 @@ class MedReviewRepository(
         reviewDurationMs: Long,
         studyMinutes: Int,
         loggedAt: Long,
+        configuration: MedScheduler.MemoryModelSnapshot,
     ): RatedReview? {
         val loaded = getUnitById(unitId)?.takeIf { !it.archived && it.deletedAt == null } ?: return null
         // An FSRS-5 stability is not an FSRS-6 stability, so the state is rebuilt by replaying this
         // topic's real rating history on the current model. No-op once it is already there, and it
         // never touches the dates: only the latent state moves.
-        val unit = projectOntoCurrentModel(loaded)
+        val unit = projectOntoCurrentModel(loaded, configuration.active)
 
         // Measured as the CURRENT model counts time (whole local calendar days for FSRS-6), so a topic
         // offered by today's queue is credited with the day the learner actually waited rather than the
@@ -1011,8 +1026,8 @@ class MedReviewRepository(
         // A settings/calibration refresh may arrive while the streak read suspends. Capture the
         // scheduling context once, normalize it as the model does, and use these exact values in
         // both the calculation and its immutable/replay log; never re-read mutable globals later.
-        val desiredRetention = MedScheduler.effectiveRetention(unit.highYield)
-        val calibration = com.example.domain.srs.RecallCalibration.safeScale(MedScheduler.calibrationScale)
+        val desiredRetention = MedScheduler.effectiveRetention(unit.highYield, configuration)
+        val calibration = com.example.domain.srs.RecallCalibration.safeScale(configuration.calibration)
 
         val outcome = MedScheduler.review(
             stability = unit.stability,
@@ -1029,6 +1044,7 @@ class MedReviewRepository(
             parameterSetId = unit.parameterSetId,
             desiredRetentionOverride = desiredRetention,
             calibrationScaleOverride = calibration,
+            configuration = configuration,
         )
 
         // Deterministic ±5% fuzz (seeded by unit + prior review count): the value the preview showed and
@@ -1302,7 +1318,7 @@ class MedReviewRepository(
 
         // A topic on a personal weight set replays under that set, so the registry must hold it even in
         // a process where no review session has run yet.
-        refreshMemoryModel()
+        refreshMemoryModel(recalibrate = logId != -1L)
         // A merged history interleaves two copies' reviews, so its stored day counts run from the wrong reviews here.
         val merged = unitId in mergedUnitIds()
 
@@ -1311,9 +1327,6 @@ class MedReviewRepository(
         // MedScheduler.calibrationScale held — 1.0 until a review session had run in this process — so
         // a correction made straight after launching the app ignored the learned correction. A pure
         // replay (logId = -1) decides nothing new: every row keeps the scale it recorded.
-        if (logId != -1L) {
-            runCatching { MedScheduler.calibrationScale = recallCalibrationScale() }
-        }
 
         // Seed the replay from the SAME state AddUnit wrote (firstStudy Partial), so a back-dated
         // topic's first review (which builds on this seed via nextState) replays exactly like the live
