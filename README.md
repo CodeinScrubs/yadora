@@ -4,11 +4,13 @@ A spaced-review **topic scheduler** for students (Persian: یادورا) — And
 
 You log a topic after studying it and rate how difficult it was and how well you understood it — right away, or later from Today. When it is due, you review it however you like (questions, notes, a lecture, a video) and rate how much you still remembered when you came back to it. An **FSRS-6** memory model — conformance-tested against the reference implementation, py-fsrs 6.3.2 — turns those ratings into an adaptive next review date. Understanding runs on a separate, shorter repair clock, so a shaky understanding brings a topic back sooner without distorting the memory estimate. The model estimates a useful schedule; it cannot know the exact moment an individual topic will be forgotten.
 
-Data lives in the on-device Room database. Android's phone-to-phone transfer carries the full study history to a new device; Android cloud backup carries settings only. A full JSON backup and a diagnostics/research export are available from Settings.
+Data lives in the on-device Room database. Android's phone-to-phone transfer carries the full study history to a new device; Android cloud backup carries settings only. Settings offers full backups to a folder you choose and optional research exports. A synced folder can move files off the phone. Research files contain sensitive pseudonymous metadata. Inspect the file and confirm the recipient before sharing. Keep patient identifiers out of all fields.
 
 Languages: English, فارسی (right-to-left, Persian digits, Jalali calendar), Deutsch.
 
-- **[CLAUDE.md](CLAUDE.md)** — current engineering state and every settled design decision. Start here.
+- **[Research checks and validation plan](docs/SENSITIVITY.md)** — synthetic comparisons and the evidence still needed.
+- **[Engineering notes](CLAUDE.md)** — historical decisions. For current behavior consult the implementation and [research brief](docs/RESEARCHER_PROMPT.md). Earlier twin comparisons described as “equal time” match modeled effort, or review counts in policy sweeps. No participant hours were measured.
+- **[Export and repository privacy](docs/REPOSITORY_PRIVACY.md)** — handling of private data and historical copies.
 - **[DESIGN.md](DESIGN.md)** — the original product and technical design write-up (partly historical).
 - **[PUBLISHING.md](PUBLISHING.md)** — how to sign and ship a release.
 

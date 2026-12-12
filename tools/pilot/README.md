@@ -103,3 +103,10 @@ is needed. `analyze.py` reports coverage, bucket counts, the fraction censored a
 separate medians for first studies and reviews. For 45 and 60+ the median is at least 52.5 minutes.
 JSON and CSV pair the numeric median with a lower-bound flag. Report these together. Review-screen duration
 is a separate app interaction measure. Neither quantity measures overall study time.
+
+
+### Reproducible sensitivity checks
+
+Run `python3 tools/pilot/sensitivity.py` to compare latent same-day rules, component-level recall and
+repeated statistical decisions. It generates its own data. See [the methods, limitations and planned
+independent validation](../../docs/SENSITIVITY.md). The report does not establish a benefit for real learners.
