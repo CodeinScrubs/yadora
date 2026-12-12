@@ -29,3 +29,7 @@ __pycache__/
 pilot_report/
 yadora_research_*.json
 /exports/
+
+# Machine-local IDE/device and MCP configuration; never publish device serials or workstation paths.
+.idea/deploymentTargetSelector.xml
+.mcp.json
