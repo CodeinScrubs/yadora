@@ -33,3 +33,7 @@ yadora_research_*.json
 # Machine-local IDE/device and MCP configuration; never publish device serials or workstation paths.
 .idea/deploymentTargetSelector.xml
 .mcp.json
+.idea/deviceManager.xml
+yadora_analytics*.json
+yadora_backup*.json
+last_before_restore_backup.json*

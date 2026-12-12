@@ -41,7 +41,7 @@ update your app again.** Treat it like the deed to a house.
 2. Under "Key store path" click **Create new…**
 3. Fill in:
    - Key store path: save as `yadora-upload-key.jks` somewhere OUTSIDE the project folder (e.g.
-     `C:\Users\Shayan\keys\`). Never commit it to git.
+     `%USERPROFILE%\keys`). Never commit it to git.
    - Key store password: a strong password. **Write it down somewhere permanent.**
    - Key alias: `upload`
    - Key password: another strong password (can be the same). **Write it down.**
@@ -88,11 +88,9 @@ copy of your app-signing key so a lost upload key can be reset. Highly recommend
      below), feature graphic, app icon (already in the project).
    - **Privacy Policy:** REQUIRED. You need a public URL. Simplest: a free GitHub Pages / Google
      Sites / Telegraph page. A template is in section 7.
-   - **Data Safety form:** declare honestly. Yadora collects **no** data off-device and transmits
-     nothing to you or to any third party. Android backup is enabled in a limited way: **cloud
-     backup copies only the app's settings** to the user's own Google account, while a **direct
-     phone-to-phone transfer** (which the user starts) copies the full study database. Answer the
-     form's backup question on that basis.
+   - **Data Safety form** — Check the release manifest, `backup_rules.xml`, `data_extraction_rules.xml`
+     and the export flow before answering. Describe Android backup, optional folder backups and voluntary
+     research sharing separately. Confirm study-specific recipients and retention before inviting participants.
    - **Content rating:** fill the questionnaire → it'll come out "Everyone / PEGI 3".
    - **Target audience:** 13+ (or 18+ if you prefer to avoid child-privacy rules; a study app for
      "all learners including a German kid" — if you genuinely target under-13, that triggers extra
@@ -160,14 +158,23 @@ screen-record the real add→review→done loop) — Play shows it above the scr
 ## 7. Privacy policy template (paste into a public page, edit contact)
 
 > **Yadora Privacy Policy**
-> Yadora is an offline study-review planner. All your data — topics, notes, review history, settings
-> — is stored only on your device. Yadora has no user accounts, no advertising, and no servers that
-> collect your information; we (the developers) never receive your study data.
-> Backups: if device backup is enabled, Android's built-in encrypted cloud backup may copy Yadora's
-> **settings** (not your study topics) to your personal Google account. A direct phone-to-phone
-> transfer that you start yourself copies your full study history to your new phone. Both are
-> controlled by you in your Android settings, not by Yadora. You can export a full backup file or
-> permanently delete all your data at any time from within the app (Settings → Data).
+> Yadora works offline without an account or ads. Study records stay in the app unless a backup,
+> transfer or export is used. Yadora does not automatically upload study data to the developer.
+>
+> Android cloud backup can include preferences, excluding transient reminder state. Android device transfer
+> can also copy the study database. A full backup, including any automatic backup to a folder you choose,
+> contains topic text, notes and history. A storage provider may sync that folder. Protect all copies.
+> Never enter patient names or identifying details in titles, notes, sources or other fields.
+>
+> Research sharing is optional. You can save a JSON file, inspect it locally and choose a recipient and
+> sharing app. It includes a random research ID, subject and collection names, device and Android details,
+> app version, time zone, settings, timestamps, ratings, methods, scores, optional estimates, schedules,
+> model parameters, reminder activity and diagnostics including the last crash log when present.
+> It omits topic titles, prompts, notes, key points and sources. The remaining details can identify you.
+>
+> Before sharing, confirm who will have access, their retention period and how to request deletion.
+> Deleting data in Settings clears the local study library. Delete exported files and synced copies separately.
+> To withdraw or ask about a copy already sent, contact the recipient with your research ID.
 > Contact: shayanay80@gmail.com (or Telegram @shayan_salehirad).
 > Last updated: [DATE].
 

@@ -253,7 +253,7 @@ t(r,S) = S/F × (r^(-1/d) − 1)
 
 ```powershell
 $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
-$env:ANDROID_HOME = 'C:\Users\Shayan\AppData\Local\Android\Sdk'
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 .\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease --max-workers=2
 python -X utf8 tools/pilot/test_yadora_model.py
 python -X utf8 tools/pilot/test_analyze.py

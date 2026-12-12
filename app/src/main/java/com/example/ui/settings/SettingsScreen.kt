@@ -1309,7 +1309,11 @@ fun SettingsScreen(onBack: () -> Unit, onLanguageChange: (String) -> Unit = {}, 
                 }
                 Spacer(modifier = Modifier.height(20.dp))
                 Text(
-                    text = if (language == "fa") "دادهٔ پژوهشی برای بهبود الگوریتم (نه پشتیبان‌گیری): بدون عنوان و یادداشت مباحث، اما شامل نام درس‌ها/مجموعه‌ها و مشخصات دستگاه." else if (language == "de") "Forschungsdaten zur Verbesserung des Algorithmus (keine Sicherung): ohne Thementitel oder Notizen, aber mit deinen Fachnamen und dem Gerätemodell." else "Research data for tuning the algorithm (not a backup): no topic titles or notes, but it does include your subject/collection names and device model.",
+                    text = when (language) {
+                        "fa" -> "ارسال اختیاری است. فایل شامل شناسه، نام درس‌ها و مجموعه‌ها، مشخصات گوشی و اندروید، منطقهٔ زمانی، تنظیمات، تاریخ‌ها، ارزیابی‌ها، روش، امتیاز، زمان تخمینی، برنامهٔ مرور، یادآورها و گزارش خطاست. عنوان و یادداشت مباحث حذف می‌شود، اما ممکن است شناسایی شوی. فایل را ذخیره و بررسی کن. گیرنده، مدت نگهداری و راه حذف را پیش از ارسال مشخص کن. اطلاعات بیماران را وارد نکن و پشتیبان کامل را نفرست."
+                        "de" -> "Teilen ist freiwillig. Die Datei enthält ID, Fächer, Sammlungen, Gerät, Android, Zeitzone, Einstellungen, Zeitpunkte, Bewertungen, Methoden, Ergebnisse, Zeitschätzungen, Planung, Erinnerungen und Fehlerberichte. Titel und Notizen fehlen, doch du kannst erkennbar sein. Speichere und prüfe die Datei. Kläre Empfänger, Aufbewahrung und Löschung vor dem Teilen. Keine Patientendaten eingeben oder vollständige Sicherung senden."
+                        else -> "Sharing is optional. The file includes your ID, subject and collection names, device, Android, time zone, settings, timestamps, ratings, methods, scores, time estimates, schedules, reminders and crash details. Titles and notes are omitted, but you may be identifiable. Save and inspect it first. Confirm the recipient, retention and deletion process. Never enter patient details or share a full backup for research."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

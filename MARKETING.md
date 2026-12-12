@@ -69,7 +69,9 @@ you. No flashcards to make. No decks to maintain. Your studying stays yours; Yad
 - Open with the pain: "You studied it. Two weeks later it's gone."
 - The mechanism: adaptive spaced review built on the FSRS memory-model family; each topic's next
   review is estimated from how your earlier reviews went.
-- The respect: offline, no account, no ads, no data collection, export any time.
+- The respect: offline, no account, no ads, no automatic uploads to the developer. A learner can save and inspect a
+  pseudonymous research export and choose whom to share it with. Android transfers and backups, including
+  folders synced by a storage provider, can move data off the phone. See the privacy template in PUBLISHING.md.
 - The calm: designed to reduce stress, not add it. Your daily plan, a gentle plant that grows with
   real study, honest scheduling you can always override.
 - Languages: English, فارسی (with Jalali calendar), Deutsch.

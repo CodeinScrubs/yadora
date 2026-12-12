@@ -44,8 +44,12 @@ separate decision.
 3. **Keep the defaults**: retention target 0.90 and the default daily limit, unless the participant has a
    reason. Nobody changes them mid-pilot; a change mid-way splits the data in two.
 4. Note each participant's research ID (Settings, next to "Share research data") against their name,
-   privately. The files themselves carry only the ID.
-5. Consent: tell participants what the file contains (below), and that they can see it before sending.
+   in a separate, access-restricted key. The export is pseudonymous and may itself identify a learner.
+5. Before collection, give each participant the named recipient, approved channel, purpose, authorised readers,
+   retention deadline and a withdrawal/deletion contact. Record consent separately. Do not collect files until these
+   details are confirmed. Sharing is voluntary. Explain any limits on deletion after aggregation. Delete raw exports
+   and the linkage key on the agreed schedule. Never include patient identifiers in any field, including titles,
+   notes and sources. Do not send full backups.
 
 ## What participants do
 
@@ -76,11 +80,15 @@ Everything is in the Persian guide. The essentials:
 ## Collecting data
 
 At **week 2** (a sanity check that catches phone-specific bugs early) and at **week 8**:
-Settings → **Share research data** → send the file to the organiser.
+If consenting, use Settings → **Save research data to a file** and inspect the JSON locally. Send only the
+reviewed copy through the agreed channel to the named organiser. **Share research data** creates a new export
+and opens the Android chooser. The developer receives nothing automatically. Delete saved and synced copies
+separately. For a copy already sent, request deletion from the organiser using the research ID.
 
 The file (`yadora_research_YD-XXXX-XXXX_<date>.json`):
 
-- **Contains:** every review's timing, ratings, predictions and intervals; subject names; device model and
+- **Contains:** every review's timing, ratings, predictions and intervals, methods, scores, settings,
+  model parameters, optional minutes and the 60+ flag (v17), subject and collection names, app version, device model and
   Android version; time zone; the last crash log; the research ID; every reminder alarm (when it was due, how
   late it came, whether the phone was in Doze) and what the phone allowed reminders to do when the file was made
   (notifications, exact alarms, battery optimization, standby bucket); each tap on a reminder, the alarm or the widget
@@ -88,7 +96,9 @@ The file (`yadora_research_YD-XXXX-XXXX_<date>.json`):
 - **Does not contain:** topic titles, notes, scope lines, key points or sources.
 
 It is sensitive, not anonymous: subject names and a device model can identify someone who knows them.
-Keep the files private and do not publish them.
+Keep the files private and do not publish them. Report estimate coverage and the 60+ fraction before medians.
+For each participant, compare missingness by subject, method and study stage. Show lower bounds separately for
+reviews and first studies. The screen-open interval cannot fill missing study estimates.
 
 A full backup (Settings → Export full backup) is a different file: it contains titles and notes. The
 analysis refuses it.

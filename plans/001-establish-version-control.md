@@ -34,7 +34,7 @@ NOT push anywhere or add a remote.
 
 ## Current state
 
-- Repo root: `C:\Users\Shayan\Desktop\Work\12_review_app_like_anki`
+- Repo root: the current Yadora checkout
 - A `.gitignore` already exists at the root (253 bytes). **Read it first** — it
   may already cover the build dirs. If it does not exclude `.gradle/`, `build/`,
   `app/build/`, and `local.properties`, the commit could balloon with generated
