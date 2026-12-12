@@ -94,19 +94,9 @@ internal object JsonStreams {
         else -> throw IllegalStateException("Unexpected JSON token ${peek()}")
     }
 
-    /** Calls [onRecord] for each element of the array the reader is positioned on. */
-    inline fun JsonReader.forEachRecord(onRecord: (index: Int, record: JSONObject) -> Unit) {
-        if (peek() == JsonToken.NULL) { nextNull(); return }
-        beginArray()
-        var i = 0
-        while (hasNext()) onRecord(i++, readRecord())
-        endArray()
-    }
-
     /**
      * An InputStream that refuses to read past [limit] bytes: a file picked by mistake (a video, a disk
-     * image) fails fast instead of being parsed for minutes. The limit is far above anything the app can
-     * write, so a backup Yadora made is always importable again.
+     * image) fails fast instead of being parsed for minutes. Record and token limits apply separately.
      */
     class Bounded(private val inner: java.io.InputStream, private val limit: Long) : java.io.FilterInputStream(inner) {
         private var count = 0L
@@ -114,7 +104,7 @@ internal object JsonStreams {
         private fun add(n: Int): Int {
             if (n > 0) {
                 count += n
-                if (count > limit) throw java.io.IOException("File too large to be a Yadora backup")
+                if (count > limit) throw BackupInput.Limit()
             }
             return n
         }

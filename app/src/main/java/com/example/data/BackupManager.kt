@@ -9,7 +9,6 @@ import com.example.data.local.entity.StudyUnitEntity
 import com.example.data.local.entity.SubjectEntity
 import com.example.data.local.entity.SystemEntity
 import com.example.data.JsonStreams.field
-import com.example.data.JsonStreams.forEachRecord
 import com.example.data.JsonStreams.readValue
 import org.json.JSONObject
 
@@ -243,28 +242,29 @@ object BackupManager {
         var settings: JSONObject? = null
 
         val text = java.io.PushbackReader(
-            java.io.InputStreamReader(java.io.BufferedInputStream(JsonStreams.Bounded(input, MAX_BACKUP_BYTES)), Charsets.UTF_8),
+            java.io.InputStreamReader(java.io.BufferedInputStream(JsonStreams.Bounded(input, MAX_BACKUP_BYTES)), Charsets.UTF_8.newDecoder()),
         )
         // A byte-order mark (a file re-saved by a Windows text editor) is not JSON; skip it rather than fail.
         text.read().let { first -> if (first >= 0 && first != 0xFEFF) text.unread(first) }
-        val reader = android.util.JsonReader(text)
+        val reader = android.util.JsonReader(BackupInput.Guard(text))
+        val bounds = BackupInput()
         reader.beginObject()
         while (reader.hasNext()) {
-            when (reader.nextName()) {
+            when (val section = bounds.section(reader)) {
                 // A version that is present must be a whole number. Text such as "10" used to read as 1, which slipped a
                 // file claiming a NEWER format past the refusal below (an outside audit, 2026-10-03).
-                "backupVersion" -> fileVersion = (reader.readValue() as? Number)
+                "backupVersion" -> fileVersion = (if (reader.peek() == android.util.JsonToken.NUMBER) reader.readValue() as? Number else null)
                     ?.takeIf { it.toDouble().let { v -> v.isFinite() && v == Math.floor(v) && v in 1.0..1_000_000.0 } }
                     ?.toInt()
                     ?.also { if (it > BACKUP_VERSION) throw NewerVersion("This backup was made by a NEWER Yadora version ($it) — update the app first.") }
                     ?: throw IllegalArgumentException("backupVersion is not a whole number")
-                "subjects" -> reader.forEachRecord { _, o ->
+                "subjects" -> bounds.records(reader, section) { _, o ->
                     subjects += SubjectEntity(
                         id = o.getLong("id"), name = o.getString("name"),
                         colorHex = o.strOrNull("colorHex"), createdAt = o.optLong("createdAt", System.currentTimeMillis())
                     )
                 }
-                "systems" -> reader.forEachRecord { _, o ->
+                "systems" -> bounds.records(reader, section) { _, o ->
                     systems += SystemEntity(
                         id = o.getLong("id"), name = o.getString("name"),
                         colorHex = o.strOrNull("colorHex"), createdAt = o.optLong("createdAt", System.currentTimeMillis())
@@ -276,7 +276,7 @@ object BackupManager {
                     // audit, 2026-09-27; the safety copy still held the data). A real empty library is [].
                     requireList(reader, "studyUnits")
                     sawUnits = true
-                    reader.forEachRecord { _, o ->
+                    bounds.records(reader, section) { _, o ->
                         units += StudyUnitEntity(
                             id = o.getLong("id"), title = o.optString("title", ""),
                             subjectId = o.longOrNull("subjectId"), systemId = o.longOrNull("systemId"),
@@ -317,7 +317,7 @@ object BackupManager {
                 // The personal weight sets, validated like everything else: a set that ever scheduled must
                 // decode to 21 weights inside the reference bounds, or replaying the topics on it would be
                 // impossible.
-                "memoryParameterSets" -> reader.forEachRecord { _, o ->
+                "memoryParameterSets" -> bounds.records(reader, section) { _, o ->
                     parameterSets += com.example.data.local.entity.MemoryParameterSetEntity(
                         id = o.optLong("id", 0L), createdAt = o.optLong("createdAt", 0L), status = o.optString("status", ""),
                         weights = o.optString("weights", ""), comparedWithSetId = o.optLong("comparedWithSetId", 0L),
@@ -330,7 +330,7 @@ object BackupManager {
                         activatedAt = o.longOrNull("activatedAt"), retiredAt = o.longOrNull("retiredAt"),
                     )
                 }
-                "reviewLogs" -> reader.also { requireList(it, "reviewLogs"); sawLogs = true }.forEachRecord { i, o ->
+                "reviewLogs" -> bounds.records(reader.also { requireList(it, "reviewLogs"); sawLogs = true }, section) { i, o ->
                     val memory = o.optString("memoryRating", "")
                     val understanding = o.optString("understandingRating", "")
                     val unitRef = o.optLong("studyUnitId", -1L)
@@ -392,7 +392,7 @@ object BackupManager {
                     )
                 }
                 // v1 backups have no eventLogs array; that's fine — restore just clears the table.
-                "eventLogs" -> reader.forEachRecord { _, o ->
+                "eventLogs" -> bounds.records(reader, section) { _, o ->
                     events += com.example.data.local.entity.EventLogEntity(
                         id = o.optLong("id", 0L),
                         at = o.optLong("at", System.currentTimeMillis()),
@@ -401,11 +401,12 @@ object BackupManager {
                         detail = o.strOrNull("detail")
                     )
                 }
-                "settings" -> settings = reader.readValue() as? JSONObject
+                "settings" -> settings = bounds.record(reader)
                 else -> reader.skipValue()
             }
         }
         reader.endObject()
+        require(reader.peek() == android.util.JsonToken.END_DOCUMENT) { "Trailing data after backup" }
         require(sawUnits) { "This file is not a Yadora backup." }
         // Every backup Yadora has written, from v1 on, carries its review history. Topics that were rated in a
         // file whose history is missing or empty mean a damaged file, and restoring it would erase the learner's
@@ -509,6 +510,9 @@ object BackupManager {
         // REPLACE-by-id semantics in the restore rely on log ids being unique within the file.
         require(logs.map { it.id }.toSet().size == logs.size) { "Damaged backup: duplicate review-log ids" }
         require(logs.all { it.id > 0 }) { "Damaged backup: review log with invalid id" }
+        // Events may refer to a purged topic, so their own ids must be unique but unitId may be historical.
+        val eventIds = HashSet<Long>()
+        require(events.all { it.id > 0 && eventIds.add(it.id) }) { "Damaged backup: duplicate or invalid event ids" }
         // A new phone must not allocate ids that retained events still refer to after a permanent purge.
         // Compute/validate the reservation BEFORE writing the safety copy or replacing any current data.
         val identityFloors = BackupIdentity.floors(units.map { it.id }, logs.map { it.id }, events)

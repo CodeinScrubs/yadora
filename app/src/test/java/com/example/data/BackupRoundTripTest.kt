@@ -380,6 +380,42 @@ class BackupRoundTripTest {
     }
 
     @Test
+    fun `unsafe structures and partial backups never change the library or its safety copy`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<MedReviewApplication>()
+        val (id, original) = oneTopicLibrary(app)
+        val db = app.database
+        val prefs = app.getSharedPreferences("medreview_settings", Context.MODE_PRIVATE)
+        val before = prefs.all.toMap()
+        val safety = app.filesDir.resolve("last_before_restore_backup.json")
+        safety.writeText("keep")
+        fun mutate(change: org.json.JSONObject.() -> Unit) = org.json.JSONObject(original).apply(change).toString()
+        val invalid = listOf(
+            original + "{}",
+            original.replaceFirst("{", "{\"studyUnits\":[],"),
+            original.replaceFirst("{", "{\"unknown\":" + "[".repeat(14) + "]".repeat(14) + ","),
+            original.replaceFirst("{", "{\"unknown\":\"" + "x".repeat(800_000) + "\","),
+            mutate { put("settings", org.json.JSONObject().put("theme", org.json.JSONArray())) },
+            mutate { getJSONArray("studyUnits").getJSONObject(0).put("notes", "x".repeat(131_073)) },
+            mutate { getJSONArray("studyUnits").getJSONObject(0).put("title", org.json.JSONObject()) },
+            mutate { getJSONArray("reviewLogs").getJSONObject(0).put("studyUnitId", id + 500) },
+            mutate { getJSONArray("reviewLogs").apply { put(getJSONObject(0)) } },
+            mutate { put("eventLogs", org.json.JSONArray("""[{"id":1},{"id":1}]""")) },
+            """{"studyUnits":[],"settings":{"theme":"a","theme":"b"}}""",
+            """{"studyUnits":[],"subjects":[""" +
+                (1..4097).joinToString(",") { """{"id":$it,"name":"s"}""" } + "]}",
+        ) + (1..12).map { original.take(original.length * it / 13) }
+        invalid.forEachIndexed { i, json ->
+            val error = runCatching { BackupManager.restoreFromJson(app, json) }.exceptionOrNull()
+            assertTrue("case $i refused", error is Exception)
+            assertEquals("keep", safety.readText())
+            assertEquals(before, prefs.all)
+            assertEquals(1, db.reviewLogDao().getLogsForUnitOnce(id).size)
+        }
+        val valid = mutate { getJSONArray("studyUnits").getJSONObject(0).put("notes", "\\\"[{".repeat(5000)) }
+        assertEquals(1, BackupManager.restoreFromJson(app, valid))
+    }
+
+    @Test
     fun `current backup refuses a truncated history before creating the safety copy`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = (context as MedReviewApplication).database

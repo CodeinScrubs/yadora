@@ -347,6 +347,11 @@ fun SettingsScreen(onBack: () -> Unit, onLanguageChange: (String) -> Unit = {}, 
                             android.widget.Toast.makeText(
                                 appContext,
                                 when (failure) {
+                                    is com.example.data.BackupInput.Limit -> when (language) {
+                                        "fa" -> "حجم یا ساختار فایل از حد مجاز بازیابی فراتر است. اطلاعاتت تغییری نکرد."
+                                        "de" -> "Die Sicherung ist zu groß oder zu komplex. Deine Daten bleiben unverändert."
+                                        else -> "This backup is too large or complex to restore safely. Your data is unchanged."
+                                    }
                                     is com.example.data.BackupManager.UnreadableFile -> when (language) {
                                         "fa" -> "فایل باز نشد — دوباره انتخابش کن یا اول آن را در حافظهٔ گوشی ذخیره کن."
                                         "de" -> "Die Datei ließ sich nicht öffnen — wähle sie erneut oder speichere sie zuerst auf dem Telefon."
