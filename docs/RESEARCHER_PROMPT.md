@@ -1,17 +1,17 @@
 # Research brief: the mathematics of Yadora's review scheduler
 
-*Written on 3 October 2026 for an outside researcher. It describes the main branch of
-github.com/CodeinScrubs/yadora on that date. The code and our own documents (`docs/RESEARCH.md`: evidence
-and simulations; `docs/PILOT.md`: the pilot protocol) are public there. Use them for detail. Do not review
-the code; these questions are scientific.*
+*Historical brief originally written on 3 October 2026. This revision describes the repository state reviewed on
+1 December 2026. Verify every implementation detail against the current source and the current export schema before
+using this brief; the source tree and `docs/PILOT.md` are authoritative if this document drifts. The questions below
+are scientific and do not authorize changes to the production scheduler.*
 
 ## 0. What we need, and the standard
 
-Yadora is a working app. Its implementation has been verified, and a pilot with real students is about to start.
-We do not need an overview of spaced repetition. We need scientifically grounded answers to the questions in
-section 5, because each answer feeds a specific decision about the algorithm, its mathematics or the analysis
-of the pilot. The developer's engineering assistant will read your report and check each claim against its
-source and against the system described here before anything changes. Earlier AI reports to this project:
+Yadora is an offline Android study-review scheduler. The current operational status of any real-student pilot must
+be confirmed with the project owner; do not assume recruitment, data collection or completed outcomes from this
+brief. We need scientifically grounded answers to the questions in section 5, because each answer feeds a specific
+decision about the algorithm, its mathematics or the analysis of the pilot. The developer's engineering assistant
+will check each claim against its source and the current implementation before anything changes. Earlier AI reports:
 
 - invented papers;
 - quoted wrong parameter counts;
@@ -58,16 +58,17 @@ Those parts were thrown away. Accuracy matters more than coverage.
 - **What a review is.** Whatever the learner chooses, almost always outside the app: rereading notes, doing
   practice questions, watching a lecture again, or anything else.
 - **What the learner reports after a review:**
-  - **Memory:** "How much did you still remember?", meaning what they still had when they came back to the
-    topic, before rereading or checking answers. The answers map to FSRS grades 1–4: Forgot (most of it was
-    gone) is a failure; Hard (the core was there, with real gaps), Good (remembered most of it) and Easy (knew it
-    thoroughly) are successes.
-  - **Understanding:** "How well do you understand it now?" Clear, Partial or Confused. It is not asked after
-    Forgot.
-  - **Optional:** the method or methods used (Questions, Reading, Lecture, Other), and after questions, a score
-    (number correct out of the total).
-- **The first rating.** Straight after first studying a topic, the learner rates it Hard, Medium or Easy (FSRS
-  grades 2, 3 and 4). The schedule counts from that moment.
+  - **Memory:** the learner's subjective overall judgment, mapped to FSRS grades 1–4. Under the current pilot
+    definition, Forgot means most of the topic was gone when they returned to it, even if they understand it after
+    reviewing; Hard, Good and Easy are successful grades reflecting the learner's overall judgment. These are
+    self-reports, not objective recall tests.
+  - **Understanding:** "How well do you understand it now?" Clear, Partial or Confused. This is asked after every
+    memory rating, including Forgot.
+  - **Optional:** review method(s) (Questions, Reading, Lecture, Other), question score (correct / total) when
+    questions were used, and a rough self-reported time category (10, 20, 30, 45 or 60+ minutes; may be omitted).
+- **The first rating.** The learner rates the initial study Hard, Medium or Easy (mapped to FSRS grades 2, 3 and 4).
+  The review date can be recorded as the actual study date even when the first rating is entered later; inspect the
+  current `ReviewDay` behavior and the stored `reviewedAt` / `loggedAt` distinction when analyzing delayed entries.
 - **Scale.** Our simulations assume 3 to 6 new topics on most days. Libraries grow to hundreds of topics, and to
   about 2,500 over two years. A daily limit caps the reviews offered each day (50 by default).
 
@@ -180,8 +181,10 @@ For every topic, it holds the subject, the Important flag and size proxies: note
 given, and title length. Titles and notes themselves are not exported. Stability and difficulty are not stored;
 they are recomputed by replaying the history.
 
-**Study time is not measured, and will not be.** The export includes how long the review screen was open, but
-the review itself happens mostly outside the app.
+**Study time is not objectively timed.** The export can contain an optional learner-selected rough duration category
+(`studyMinutes`) and a separate app-screen duration (`reviewDurationMs`). The latter measures how long the app's
+review screen was open, not time spent studying outside the app. The 60+ category is open-ended and must not be
+treated as an exact 60-minute observation. Both fields can be missing and are subject to self-report/measurement bias.
 
 ## 3. What is already settled for this project
 
@@ -248,14 +251,17 @@ the way the model assumes. That needs the literature, sound statistics and real 
 - The personal-model gate's z is not inflated by reviews of one topic moving together: the measured design effect
   of its held-out log-loss differences is about 1.
 
-**Answers already received (2026-10-03):** four researchers answered Priority A. What held up and what did not is
-recorded in CLAUDE.md. Questions still open after them:
+**Earlier research responses (2026-10-03):** four researchers answered Priority A. Treat those answers as historical
+inputs, not current scientific consensus; re-check all claims and their applicability to the current product. What
+held up and what did not is recorded in CLAUDE.md. Questions still open after them:
 - **B1–B5 and all of C.**
 - **A1's empirical half:** how fast whole medical topics are forgotten, measured.
 - **A4(a):** run the benchmark data by review count.
 
-**The pilot.** It starts soon: a small group (plan for 5 to 20 students) for 8 weeks, with data exported at
-weeks 2 and 8. Its decision rules are fixed in advance. Among them:
+**Pilot status.** Confirm with the owner whether the planned two-month pilot actually ran, how many participants
+consented, which app builds were used, and whether any exports are available. The following thresholds are the
+historical pre-registered protocol, not evidence that data were collected or that the study is complete. Do not
+report simulated results as participant outcomes. If the protocol was amended, document the amendment and dates.
 
 - reported recall within 5 points of the calibrated prediction (n ≥ 300; past 5 points the topic-clustered 95% interval
   must exclude 0);
