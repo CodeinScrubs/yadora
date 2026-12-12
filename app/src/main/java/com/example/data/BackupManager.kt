@@ -9,7 +9,6 @@ import com.example.data.local.entity.StudyUnitEntity
 import com.example.data.local.entity.SubjectEntity
 import com.example.data.local.entity.SystemEntity
 import com.example.data.JsonStreams.field
-import com.example.data.JsonStreams.readValue
 import org.json.JSONObject
 
 /**
@@ -55,6 +54,17 @@ object BackupManager {
      * reads it. The caller owns and closes [out].
      */
     suspend fun writeBackup(context: Context, out: java.io.OutputStream) {
+        writeSnapshot(context, out, BackupInput.Limits())
+    }
+
+    /** Always let the user keep a complete manual copy. False means this build cannot import its size. */
+    internal suspend fun writeManualBackup(context: Context, out: java.io.OutputStream): Boolean {
+        val limits = BackupInput.Limits(archive = true)
+        writeSnapshot(context, out, limits)
+        return limits.withinLimits
+    }
+
+    private suspend fun writeSnapshot(context: Context, out: java.io.OutputStream, limits: BackupInput.Limits) {
         val db = (context.applicationContext as MedReviewApplication).database
         // ONE transaction = one moment in time: reading each table separately could interleave with
         // a concurrent write (receiver, purge) and produce an internally inconsistent backup.
@@ -75,6 +85,21 @@ object BackupManager {
                 db.studyUnitDao().getRecentlyDeletedOnce()
             logs = db.reviewLogDao().getAllLogsOnce()
             events = db.eventLogDao().getAll()
+        }
+
+        limits.rows("subjects", subjects.size)
+        limits.rows("systems", systems.size)
+        limits.rows("studyUnits", units.size)
+        limits.rows("reviewLogs", logs.size)
+        limits.rows("memoryParameterSets", parameterSets.size)
+        limits.rows("eventLogs", events.size)
+
+        // Intercept just the String overload. All numeric and Boolean overloads are JsonStreams.field.
+        fun android.util.JsonWriter.field(name: String, value: String?): android.util.JsonWriter {
+            limits.text(name, value)
+            name(name)
+            if (value == null) nullValue() else value(value)
+            return this
         }
 
         val w = android.util.JsonWriter(java.io.OutputStreamWriter(java.io.BufferedOutputStream(out), Charsets.UTF_8))
@@ -253,11 +278,12 @@ object BackupManager {
             when (val section = bounds.section(reader)) {
                 // A version that is present must be a whole number. Text such as "10" used to read as 1, which slipped a
                 // file claiming a NEWER format past the refusal below (an outside audit, 2026-10-03).
-                "backupVersion" -> fileVersion = (if (reader.peek() == android.util.JsonToken.NUMBER) reader.readValue() as? Number else null)
-                    ?.takeIf { it.toDouble().let { v -> v.isFinite() && v == Math.floor(v) && v in 1.0..1_000_000.0 } }
-                    ?.toInt()
-                    ?.also { if (it > BACKUP_VERSION) throw NewerVersion("This backup was made by a NEWER Yadora version ($it) — update the app first.") }
-                    ?: throw IllegalArgumentException("backupVersion is not a whole number")
+                "backupVersion" -> {
+                    val version = bounds.integer(reader, section)
+                    require(version in 1L..1_000_000L) { "Invalid backup version" }
+                    if (version > BACKUP_VERSION) throw NewerVersion("This backup was made by a NEWER Yadora version ($version) — update the app first.")
+                    fileVersion = version.toInt()
+                }
                 "subjects" -> bounds.records(reader, section) { _, o ->
                     subjects += SubjectEntity(
                         id = o.getLong("id"), name = o.getString("name"),
@@ -524,8 +550,8 @@ object BackupManager {
         // only copy of the user's data without a recovery net is never acceptable. Temp + rename so
         // a crash mid-write can't leave a truncated safety file that LOOKS valid. Streamed to disk,
         // like every backup, so a long history cannot run the restore out of memory here.
+        val tmp = context.filesDir.resolve("last_before_restore_backup.json.tmp")
         try {
-            val tmp = context.filesDir.resolve("last_before_restore_backup.json.tmp")
             tmp.outputStream().use { writeBackup(context, it) }
             check(tmp.length() > 0L) { "Safety copy could not be written" }
             val dest = context.filesDir.resolve("last_before_restore_backup.json")
@@ -537,6 +563,9 @@ object BackupManager {
             throw e
         } catch (e: Exception) {
             throw NotRestored(e)
+        } finally {
+            // Remove an incomplete file without disturbing the last good recovery copy.
+            runCatching { tmp.delete() }
         }
 
         try { db.withTransaction {

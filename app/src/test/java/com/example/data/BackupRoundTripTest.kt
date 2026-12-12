@@ -380,6 +380,66 @@ class BackupRoundTripTest {
     }
 
     @Test
+    fun `a backup too large to restore cannot supersede an earlier recovery copy`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<MedReviewApplication>()
+        val (id, good) = oneTopicLibrary(app)
+        val dao = app.database.studyUnitDao()
+        val row = dao.getUnitById(id)!!
+        val limit = 128 * 1024
+        dao.updateUnit(row.copy(notes = "x".repeat(limit)))
+        val boundary = BackupManager.buildBackupJson(app)
+        assertEquals(1, BackupManager.restoreFromJson(app, boundary))
+
+        val oversized = row.copy(notes = "x".repeat(limit + 1))
+        dao.updateUnit(oversized)
+        val error = runCatching { BackupManager.buildBackupJson(app) }.exceptionOrNull()
+        assertTrue("writer must enforce the same limit as restore", error is BackupInput.Limit)
+        val archive = java.io.ByteArrayOutputStream()
+        assertFalse("archive only", BackupManager.writeManualBackup(app, archive))
+        val saved = org.json.JSONObject(archive.toString("UTF-8")).getJSONArray("studyUnits").getJSONObject(0)
+        assertEquals(oversized.notes, saved.getString("notes"))
+        val recovery = app.filesDir.resolve("last_before_restore_backup.json")
+        recovery.writeText(good)
+        assertTrue(runCatching { BackupManager.restoreFromJson(app, good) }.isFailure)
+        assertEquals(good, recovery.readText())
+        assertFalse(app.filesDir.resolve("last_before_restore_backup.json.tmp").exists())
+        assertEquals(oversized, dao.getUnitById(id))
+    }
+
+    @Test
+    fun `unsafe numeric conversions never silently change a restored rating`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<MedReviewApplication>()
+        val (id, good) = oneTopicLibrary(app)
+        val logs = app.database.reviewLogDao()
+        val before = logs.getLogsForUnitOnce(id)
+        for ((key, value) in listOf(
+            "studyMinutes" to 60.5, "studyMinutes" to 4294967356L, "studyMinutes" to "60",
+            "studyMinutes" to true, "studyUnitId" to (id + 0.5), "id" to 1.25,
+            "questionsTotal" to -1.5, "keyPointsTotal" to -1.2,
+        )) {
+            val bad = org.json.JSONObject(good)
+            bad.getJSONArray("reviewLogs").getJSONObject(0).put(key, value)
+            assertTrue("unexpectedly accepted $key = $value",
+                runCatching { BackupManager.restoreFromJson(app, bad.toString()) }.isFailure)
+            assertEquals(before, logs.getLogsForUnitOnce(id))
+        }
+    }
+
+    @Test
+    fun `invalid integer preferences cannot replace the current library`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<MedReviewApplication>()
+        val (id, good) = oneTopicLibrary(app)
+        val before = app.database.studyUnitDao().getUnitById(id)
+        for ((key, value) in listOf("exam_date" to 123.5, "reminder_minute" to 4294967326L, "reminder_hour" to "12")) {
+            val bad = org.json.JSONObject(good)
+            bad.getJSONObject("settings").put(key, value)
+            bad.getJSONArray("studyUnits").getJSONObject(0).put("title", "Invalid")
+            assertTrue(runCatching { BackupManager.restoreFromJson(app, bad.toString()) }.exceptionOrNull() is IllegalArgumentException)
+            assertEquals(before, app.database.studyUnitDao().getUnitById(id))
+        }
+    }
+
+    @Test
     fun `unsafe structures and partial backups never change the library or its safety copy`() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<MedReviewApplication>()
         val (id, original) = oneTopicLibrary(app)
@@ -486,6 +546,13 @@ class BackupRoundTripTest {
             assertTrue("backupVersion $version must be refused", runCatching { BackupManager.restoreFromJson(context, bad) }.isFailure)
             assertEquals("Keep me", db.studyUnitDao().getUnitById(unitId)!!.title)
             assertEquals(1, db.reviewLogDao().getLogsForUnitOnce(unitId).size)
+        }
+        // Check hidden fractions and extreme exponents directly in the input text.
+        val key = "\"backupVersion\":${BackupManager.BACKUP_VERSION}"
+        for (literal in listOf("${BackupManager.BACKUP_VERSION}.000000000000000001", "1e-1000000", "1e1000000")) {
+            val invalid = json.replace(key, "\"backupVersion\":$literal")
+            assertTrue(invalid != json)
+            assertTrue(runCatching { BackupManager.restoreFromJson(context, invalid) }.exceptionOrNull() is IllegalArgumentException)
         }
         // A newer format is told apart from a damaged file, so Settings says "update the app first".
         val newer = org.json.JSONObject(json).put("backupVersion", BackupManager.BACKUP_VERSION + 1).toString()

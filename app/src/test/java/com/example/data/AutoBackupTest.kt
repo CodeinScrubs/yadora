@@ -46,6 +46,32 @@ class AutoBackupTest {
         assertEquals("only yesterday's good backup remains", listOf("yadora_backup_2026-09-23_213000_$owner.json"), f.names())
     }
 
+    @Test fun `restore limits block rotation even when a new backup has the same date`() = runBlocking {
+        val f = folder()
+        val old = AutoBackup.writeInto(f, owner, t0, 1) { it.write("previous".toByteArray()) }
+        assertTrue(old is AutoBackup.Outcome.Written)
+        val outcome = AutoBackup.writeInto(f, owner, t0.plusHours(1), 1) { out ->
+            out.write(1)
+            BackupInput.Limits().rows("reviewLogs", 100_001)
+        }
+        assertEquals(AutoBackup.Outcome.Failed(BackupInput.LIMIT_MESSAGE), outcome)
+        assertEquals(listOf(AutoBackup.fileName(t0, owner)), f.names())
+        assertEquals("previous", f.dir.resolve(f.names().single()).readText())
+    }
+
+    @Test fun `combined restore budget counts rows and strings even below individual limits`() {
+        val strict = BackupInput.Limits()
+        strict.rows("reviewLogs", 100_000)
+        strict.rows("eventLogs", 90_000)
+        val error = runCatching { repeat(5) { strict.text("notes", "a".repeat(131_072)) } }.exceptionOrNull()
+        assertTrue(error is BackupInput.Limit)
+        val manual = BackupInput.Limits(archive = true)
+        manual.rows("studyUnits", 20_000)
+        assertTrue(manual.withinLimits)
+        manual.rows("studyUnits", 20_001, added = 1)
+        assertFalse(manual.withinLimits)
+    }
+
     @Test fun `an empty library is never backed up, so old backups are never rotated out by empty ones`() = runBlocking {
         val f = folder()
         AutoBackup.writeInto(f, owner, t0, 12) { it.write(1) }

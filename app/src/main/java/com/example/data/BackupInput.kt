@@ -9,14 +9,92 @@ import java.io.Reader
  * 52,085 events and ~14.3 million characters in record values. Counts alone miss large notes.
  * The budget is an admission limit, not a measurement of ART heap usage. */
 internal class BackupInput {
-    class Limit : IllegalArgumentException("Backup exceeds safe restore limits")
+    companion object {
+        const val LIMIT_MESSAGE = "Backup exceeds safe restore limits"
+    }
+
+    class Limit : IllegalArgumentException(LIMIT_MESSAGE)
 
     private val sections = HashSet<String>()
-    private var budget = 96L * 1024 * 1024
+    private val limits = Limits()
 
-    private fun charge(bytes: Long) {
-        budget -= bytes
-        if (budget < 0) throw Limit()
+    /** The serializer and the restore parser must charge the same fields and rows. Manual archive
+     * export can run past the limit, but may not advertise the result as a recoverable backup. */
+    class Limits(private val archive: Boolean = false) {
+        private var remaining = 96L * 1024 * 1024
+        var withinLimits = true
+            private set
+
+        private fun charge(bytes: Long, oversized: Boolean) {
+            remaining -= bytes
+            if (oversized || remaining < 0) {
+                withinLimits = false
+                if (!archive) throw Limit()
+            }
+        }
+
+        fun text(name: String, value: String?) {
+            if (value == null) return
+            val limit = when (name) {
+                "notes", "recallPrompt", "source", "detail" -> 128 * 1024
+                else -> 16 * 1024
+            }
+            charge(value.length * 2L, value.length > limit)
+        }
+
+        fun rows(section: String, total: Int, added: Int = total) {
+            when (section) {
+                "subjects", "systems" -> charge(added * 256L, total > 4096)
+                "studyUnits" -> charge(added * 896L, total > 20_000)
+                "reviewLogs" -> charge(added * 768L, total > 100_000)
+                "eventLogs" -> charge(added * 256L, total > 200_000)
+                "memoryParameterSets" -> charge(added * 384L, total > 4096)
+                else -> error("Unexpected backup section")
+            }
+        }
+    }
+
+    // Android JSONObject.optInt/optLong silently truncate fractions, coerce strings and wrap large
+    // Longs. Validate integer fields before these conversions. Older versions can omit optional keys.
+    private fun integerField(name: String): Boolean = when (name) {
+        "id", "unitId", "studyUnitId", "subjectId", "systemId", "parameterSetId", "comparedWithSetId",
+        "createdAt", "updatedAt", "studiedAt", "lastReviewedAt", "nextReviewAt", "deferredUntil", "modelDueAt",
+        "deletedAt", "understandingDueAt", "activatedAt", "retiredAt", "reviewedAt", "loggedAt", "at", "reviewDurationMs",
+        "exam_date" -> true
+        else -> false
+    }
+
+    private fun countField(name: String): Boolean = when (name) {
+        "studyMinutes", "reviewCount", "lapseCount", "questionsCorrect", "questionsTotal", "keyPointsTotal",
+        "keyPointsRecalled", "wasImportantAtReview", "availableReviews", "trainReviews", "testReviews",
+        "reminder_hour", "reminder_minute" -> true
+        else -> false
+    }
+
+    private fun scalar(reader: JsonReader, name: String): Any {
+        val count = countField(name)
+        if ((!count && !integerField(name)) || reader.peek() == JsonToken.NULL) {
+            return with(JsonStreams) { reader.readValue() }
+        }
+        val value = integer(reader, name)
+        if (count) require(value in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) { "Count out of range in $name" }
+        return value
+    }
+
+    fun integer(reader: JsonReader, name: String): Long {
+        require(reader.peek() == JsonToken.NUMBER) { "Invalid number in backup field $name" }
+        val raw = reader.nextString()
+        raw.toLongOrNull()?.let { return it }
+        // Accept equivalent spellings such as 20.0 without rounding through Double. A nonzero
+        // Long has at most 19 digits and Guard bounds the entire number token to 128 characters.
+        val decimal = java.math.BigDecimal(raw)
+        if (decimal.signum() == 0) return 0L
+        require(decimal.scale() in -18..128) { "Invalid exponent in backup field $name" }
+        return try {
+            decimal.longValueExact()
+        } catch (e: ArithmeticException) {
+            throw IllegalArgumentException("Expected an integer in backup field $name", e)
+        }
     }
 
     fun section(reader: JsonReader): String {
@@ -38,15 +116,8 @@ internal class BackupInput {
             require(reader.peek() != JsonToken.BEGIN_ARRAY && reader.peek() != JsonToken.BEGIN_OBJECT) {
                 "Nested backup field"
             }
-            val value = with(JsonStreams) { reader.readValue() }
-            if (value is String) {
-                val limit = when (name) {
-                    "notes", "recallPrompt", "source", "detail" -> 128 * 1024
-                    else -> 16 * 1024
-                }
-                if (value.length > limit) throw Limit()
-                charge(value.length * 2L)
-            }
+            val value = scalar(reader, name)
+            if (value is String) limits.text(name, value)
             row.put(name, value)
         }
         reader.endObject()
@@ -54,19 +125,10 @@ internal class BackupInput {
     }
 
     fun records(reader: JsonReader, section: String, consume: (Int, JSONObject) -> Unit) {
-        val (limit, cost) = when (section) {
-            "subjects", "systems" -> 4096 to 256L
-            "studyUnits" -> 20_000 to 896L
-            "reviewLogs" -> 100_000 to 768L
-            "eventLogs" -> 200_000 to 256L
-            "memoryParameterSets" -> 4096 to 384L
-            else -> error("Unexpected backup section")
-        }
         reader.beginArray()
         var index = 0
         while (reader.hasNext()) {
-            if (index >= limit) throw Limit()
-            charge(cost)
+            limits.rows(section, total = index + 1, added = 1)
             consume(index++, record(reader))
         }
         reader.endArray()

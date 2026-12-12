@@ -37,6 +37,12 @@ some older records.
 
 `BackupInput` applies the following limits before the safety copy or the replacement transaction.
 The app reads plain UTF-8 JSON. Each known record and the settings block must have scalar fields.
+Automatic backups and pre-restore safety copies use the same row and text limits. An oversized
+snapshot must leave the previous recovery copy in place. A manual export can still save a complete
+archive. Settings warns that this build cannot restore it and keeps the last successful backup date.
+
+Read IDs, counts, timestamps, integer settings and the format version as exact JSON integers.
+Equivalent forms such as `20.0` are valid. Reject fractional values, overflow and quoted numbers.
 Reject duplicate keys, repeated sections, invalid references and trailing documents. An event can
 legitimately reference a topic that was permanently purged.
 
