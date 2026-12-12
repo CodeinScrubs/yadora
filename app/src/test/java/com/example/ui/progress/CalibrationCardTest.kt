@@ -31,7 +31,7 @@ class CalibrationCardTest {
         val card = calibrationStatsOf(logs)!!
         assertEquals(300, card.n)
         assertEquals("the default model's prediction, not the corrected one", 91, card.predictedPct)
-        assertEquals(87, card.actualPct)
+        assertEquals(87, card.reportedPct)
         val expected = RecallCalibration.scale(DoubleArray(300) { 0.91 }, BooleanArray(300) { it % 100 < 87 })
         assertEquals("the factor the scheduler would use", expected, card.scale, 1e-12)
         assertTrue("and it shortens intervals to close the gap the card shows", card.scale < 1.0)
@@ -49,7 +49,7 @@ class CalibrationCardTest {
         )
         val card = calibrationStatsOf(evidence + ignored)!!
         assertEquals(20, card.n)
-        assertEquals(100, card.actualPct)
+        assertEquals(100, card.reportedPct)
     }
 
     @Test
@@ -64,7 +64,7 @@ class CalibrationCardTest {
         val recent = (RecallCalibration.WINDOW until 2 * RecallCalibration.WINDOW).map { log(it, recalled = true) }
         val card = calibrationStatsOf(old + recent)!!
         assertEquals(RecallCalibration.WINDOW, card.n)
-        assertEquals("old failures have aged out", 100, card.actualPct)
+        assertEquals("old failures have aged out", 100, card.reportedPct)
     }
 
     @Test
@@ -77,7 +77,7 @@ class CalibrationCardTest {
         for (logs in listOf(old + recent, (old + recent).sortedBy { it.reviewedAt }, (old + recent).reversed())) {
             val card = calibrationStatsOf(logs)!!
             assertEquals(RecallCalibration.WINDOW, card.n)
-            assertEquals("saved last rather than greatest timestamp", 80, card.actualPct)
+            assertEquals("saved last rather than greatest timestamp", 80, card.reportedPct)
             assertEquals("same evidence regardless of input/display order", expected, card.scale, 1e-12)
         }
     }

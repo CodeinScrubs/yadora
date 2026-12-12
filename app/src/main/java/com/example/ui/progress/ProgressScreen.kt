@@ -179,7 +179,7 @@ class ProgressViewModel(repository: MedReviewRepository) : ViewModel() {
     data class CalibrationStats(
         val n: Int,
         val predictedPct: Int,
-        val actualPct: Int,
+        val reportedPct: Int,
         val model: String,
         /** The interval correction learned from these reviews (RecallCalibration); 1.0 = none. */
         val scale: Double,
@@ -376,7 +376,7 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
                 }
                 
                 item {
-                    Text(if (isFarsiLanguage) "نرخ به‌خاطرسپاری (۱۴ روز اخیر)" else if (strings.languageCode == "de") "Behaltensquote (letzte 14 Tage)" else "Retention Rate (Last 14 Days)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp))
+                    Text(if (isFarsiLanguage) "یادآوری بر اساس ارزیابی (۱۴ روز اخیر)" else if (strings.languageCode == "de") "Selbst bewertete Erinnerung (letzte 14 Tage)" else "Reported recall (Last 14 Days)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp))
                 }
                 
                 item {
@@ -417,16 +417,16 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
                                 val fmt: (Int) -> String = { if (isFarsiLanguage) com.example.ui.i18n.PersianDate.faDigits(it) else it.toString() }
                                 Text(
                                     text = if (isFarsiLanguage)
-                                        "پیش‌بینی مدل: ٪${fmt(cal.predictedPct)} · عملکرد واقعی: ٪${fmt(cal.actualPct)}"
+                                        "پیش‌بینی مدل: ٪${fmt(cal.predictedPct)} · یادآوری بر اساس ارزیابی تو: ٪${fmt(cal.reportedPct)}"
                                     else if (strings.languageCode == "de")
-                                        "Modell sagte ${cal.predictedPct}% voraus · tatsächlich erinnert: ${cal.actualPct}%"
+                                        "Modell sagte ${cal.predictedPct}% voraus · laut deinen Angaben erinnert: ${cal.reportedPct}%"
                                     else
-                                        "Model predicted ${cal.predictedPct}% recall · you actually recalled ${cal.actualPct}%",
+                                        "Model predicted ${cal.predictedPct}% recall · your ratings reported ${cal.reportedPct}% recall",
                                     style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
-                                val gap = cal.actualPct - cal.predictedPct
+                                val gap = cal.reportedPct - cal.predictedPct
                                 // DESCRIPTIVE, never prescriptive. This used to tell the user to
                                 // raise or lower their retention target off a >5-point gap measured
                                 // on as few as ten reviews — a sample far too small and far too
@@ -451,7 +451,7 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
                                 val scaleText = String.format(java.util.Locale.US, "%.2f", cal.scale)
                                     .let { if (isFarsiLanguage) com.example.ui.i18n.PersianDate.faDigits(it) else if (strings.languageCode == "de") it.replace('.', ',') else it }
                                 Text(
-                                    text = if (isFarsiLanguage) "بر اساس ${fmt(cal.n)} مرور واقعی · ${cal.model} · ضریب فاصله‌ها ×$scaleText" else if (strings.languageCode == "de") "Basierend auf ${cal.n} echten Wiederholungen · ${cal.model} · Intervallfaktor ×$scaleText" else "Based on ${cal.n} real recall reviews · ${cal.model} · interval factor ×$scaleText",
+                                    text = if (isFarsiLanguage) "بر اساس ${fmt(cal.n)} مرور واجد شرایط با ارزیابی شخصی · ${cal.model} · ضریب فاصله‌ها ×$scaleText" else if (strings.languageCode == "de") "Basierend auf ${cal.n} geeigneten, selbst bewerteten Wiederholungen · ${cal.model} · Intervallfaktor ×$scaleText" else "Based on ${cal.n} eligible self-reported recall reviews · ${cal.model} · interval factor ×$scaleText",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
