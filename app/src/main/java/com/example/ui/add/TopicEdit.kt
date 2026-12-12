@@ -49,6 +49,23 @@ object TopicEdit {
         val tightenForImportant: Boolean,
     )
 
+    /** Tighten the memory deadline while keeping the independent repair deadline and earlier user choices. */
+    fun applyImportantInterval(row: StudyUnitEntity, intervalDays: Double): StudyUnitEntity {
+        val lastReview = row.lastReviewedAt ?: return row
+        val candidate = lastReview + (intervalDays * 86_400_000L).toLong()
+        // Pre-v5 rows cannot distinguish the old memory deadline from their effective date.
+        if (row.modelDueAt <= 0L && candidate >= row.nextReviewAt) return row
+        val memoryDue = row.modelDueAt.takeIf { it > 0L }?.let { minOf(it, candidate) } ?: candidate
+        // Preserve the existing Important switch behavior: it reclaims a later explicit move.
+        val deferral = row.deferredUntil?.takeIf { it <= candidate }
+        return row.copy(
+            modelDueAt = memoryDue,
+            currentIntervalDays = if (memoryDue == row.modelDueAt) row.currentIntervalDays else intervalDays,
+            nextReviewAt = deferral ?: minOf(memoryDue, row.understandingDueAt ?: memoryDue),
+            deferredUntil = deferral,
+        )
+    }
+
     fun plan(loaded: StudyUnitEntity, fresh: StudyUnitEntity, form: Form, now: Long): Plan {
         val formStudiedAt = form.studiedAt
         val formNext = form.nextReviewAt

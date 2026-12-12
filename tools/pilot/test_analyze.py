@@ -62,6 +62,19 @@ def fixture():
         return json.load(f)
 
 
+def test_optional_duration_does_not_break_other_participants():
+    good = fixture()
+    good["reviewLogs"][0]["reviewDurationMs"] = None
+    assert any(row.duration_ms == -1 for row in rows_of(good))
+    bad = fixture()
+    bad["participantId"] = "bad-duration"
+    for value in (True, -2, "20"):
+        bad["reviewLogs"][0]["reviewDurationMs"] = value
+        summary, warnings, _ = run([bad, good], fit=False)
+        assert summary["integrity"]["checked"] == len(good["reviewLogs"])
+        assert any("reviewDurationMs" in warning for warning in warnings)
+
+
 def test_real_export_replays_exactly():
     d = fixture()
     summary, warnings, files = run([d], fit=True)
@@ -711,12 +724,69 @@ def test_d3_says_what_it_checks():
 
 
 def test_a_backup_is_refused_with_an_explanation():
-    backup = {"backupVersion": 9, "studyUnits": [], "reviewLogs": [], "subjects": []}
-    backup.pop("reviewLogs")
-    summary, warnings, _ = run([backup])
-    assert summary is None
-    assert any("BACKUP" in w for w in warnings), warnings
-    print("a full backup (with titles and notes) is refused, and the warning says what to send instead")
+    current = {"backupVersion": 10, "exportedAt": 1, "subjects": [], "systems": [], "studyUnits": [],
+               "reviewLogs": [], "eventLogs": [], "memoryParameterSets": [], "settings": {}}
+    populated = copy.deepcopy(current)
+    populated["studyUnits"].append({"id": 1, "title": "Private topic", "notes": "Personal notes"})
+    partial = copy.deepcopy(current)
+    del partial["reviewLogs"]
+    for backup in (current, populated, partial):
+        summary, warnings, files = run([backup])
+        assert summary is None and not files
+        assert any("BACKUP" in warning for warning in warnings), warnings
+    good = fixture()
+    summary, warnings, _ = run([populated, good])
+    assert summary["integrity"]["checked"] == len(good["reviewLogs"])
+    assert len(summary["participants"]) == 1 and any("BACKUP" in warning for warning in warnings)
+
+
+def test_integrity_waits_when_the_schedule_cannot_be_fully_replayed():
+    complete = fixture()
+    empty = copy.deepcopy(complete)
+    empty.update(participantId="empty", studyUnits=[], reviewLogs=[], eventLogs=[], consistency={"issues": []})
+    summary, _, _ = run([empty])
+    assert summary["decisions"][0]["verdict"] == "WAIT"
+    summary, _, _ = run([empty, complete])
+    assert summary["decisions"][0]["verdict"] == "WAIT"
+    partial = copy.deepcopy(complete)
+    log = next(row for row in partial["reviewLogs"] if row["logType"] == "FIRST_STUDY")
+    log["desiredRetentionAtReview"] = -1
+    log["nextIntervalDays"] = 9999
+    summary, _, _ = run([partial])
+    assert summary["decisions"][0]["verdict"] == "WAIT"
+    assert summary["integrity"]["checked"] == len(partial["reviewLogs"]) - 1
+    empty["consistency"] = {"issues": [{"kind": "CLOCK_DISAGREEMENT"}]}
+    assert run([empty])[0]["decisions"][0]["verdict"] == "BUG"
+
+
+def test_cli_can_require_a_complete_replay():
+    import subprocess
+    with tempfile.TemporaryDirectory() as tmp:
+        def expect(code, *args):
+            cmd = [sys.executable, os.path.join(HERE, "analyze.py"), "--no-fit", "--out", os.path.join(tmp, "out")]
+            result = subprocess.run(cmd + list(args), capture_output=True, text=True, encoding="utf-8")
+            assert result.returncode == code, (args, result.stdout, result.stderr)
+
+        strict = "--require-complete-replay"
+        expect(0, strict, FIXTURE)  # Other pilot decisions may legitimately be WAIT.
+        data = fixture()
+        first = next(row for row in data["reviewLogs"] if row["logType"] == "FIRST_STUDY")
+        first.pop("desiredRetentionAtReview")
+        path = os.path.join(tmp, "partial.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        expect(0, path)  # A partial pilot can still produce a usable report.
+        expect(1, strict, path)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{}")
+        expect(1, strict, FIXTURE, path)  # A healthy file must not hide a skipped input.
+        expect(2, strict, path)  # No loadable exports.
+        data = fixture()
+        data["reviewLogs"][0]["nextIntervalDays"] += 1
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        expect(1, path)
+        expect(1, strict, path)
 
 
 def test_a_file_saved_with_a_byte_order_mark_still_loads():
@@ -937,6 +1007,7 @@ def test_calibration_window_follows_saved_ids_and_filters_before_limiting():
 
 if __name__ == "__main__":
     test_calibration_window_follows_saved_ids_and_filters_before_limiting()
+    test_optional_duration_does_not_break_other_participants()
     test_real_export_replays_exactly()
     test_a_clock_set_back_and_a_corrected_rating_replay_exactly()
     test_a_correction_after_the_clock_went_back_still_marks_what_it_recomputed()
@@ -966,6 +1037,8 @@ if __name__ == "__main__":
     test_settings_changes_are_listed_with_their_dates()
     test_d3_says_what_it_checks()
     test_a_backup_is_refused_with_an_explanation()
+    test_integrity_waits_when_the_schedule_cannot_be_fully_replayed()
+    test_cli_can_require_a_complete_replay()
     test_a_file_saved_with_a_byte_order_mark_still_loads()
     test_fitted_weights_saved_with_a_byte_order_mark_still_load_in_the_simulation()
     test_the_summary_prints_on_a_console_that_cannot_encode_it()

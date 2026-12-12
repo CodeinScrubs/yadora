@@ -23,6 +23,34 @@ class TopicEditTest {
         memoryModel = "FSRS-6",
     )
 
+    @Test fun `Important keeps a pending repair when it reclaims a later manual date`() {
+        val last = t0
+        val row = topic().copy(lastReviewedAt = last, modelDueAt = last + 12 * day,
+            understandingDueAt = last + 2 * day, deferredUntil = last + 30 * day, nextReviewAt = last + 30 * day)
+        val changed = TopicEdit.applyImportantInterval(row, 7.0)
+        assertEquals(last + 7 * day, changed.modelDueAt)
+        assertEquals(last + 2 * day, changed.nextReviewAt)
+        assertEquals(7.0, changed.currentIntervalDays, 0.0)
+        assertNull(changed.deferredUntil)
+
+        val onRepair = row.copy(nextReviewAt = last + 2 * day, deferredUntil = null)
+        assertEquals(changed, TopicEdit.applyImportantInterval(onRepair, 7.0))
+        val movedEarly = row.copy(nextReviewAt = last + day, deferredUntil = last + day)
+        assertEquals(last + day, TopicEdit.applyImportantInterval(movedEarly, 7.0).nextReviewAt)
+        assertEquals(last + day, TopicEdit.applyImportantInterval(movedEarly, 7.0).deferredUntil)
+    }
+
+    @Test fun `Important never lengthens an existing short memory interval`() {
+        val row = topic().copy(lastReviewedAt = t0, currentIntervalDays = 1.0, modelDueAt = t0 + day,
+            nextReviewAt = t0 + 30 * day, deferredUntil = t0 + 30 * day)
+        val changed = TopicEdit.applyImportantInterval(row, 7.0)
+        assertEquals(t0 + day, changed.modelDueAt)
+        assertEquals(t0 + day, changed.nextReviewAt)
+        assertEquals(1.0, changed.currentIntervalDays, 0.0)
+        val legacy = row.copy(modelDueAt = 0L, nextReviewAt = t0 + day, deferredUntil = null)
+        assertEquals(legacy, TopicEdit.applyImportantInterval(legacy, 7.0))
+    }
+
     private fun formOf(u: StudyUnitEntity) = TopicEdit.Form(
         title = u.title, subjectId = u.subjectId, systemId = u.systemId, studyType = u.studyType,
         recallPrompt = u.recallPrompt, keyPoints = u.keyPoints, notes = u.notes ?: "", source = u.source ?: "", highYield = u.highYield,

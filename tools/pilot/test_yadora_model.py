@@ -33,6 +33,12 @@ def close(a, b, rel=1e-9):
     return abs(a - b) <= rel * max(1.0, abs(a), abs(b))
 
 
+def test_forgot_interval_always_uses_relearning_step():
+    model = ym.Fsrs6()
+    for first in (True, False):
+        assert ym.memory_interval(model, ym.State(40.0, 6.0), ym.AGAIN, 0.85, first, 1.5) == (1.0, 1.0)
+
+
 def test_goldens():
     for path, version, floor_hard in ((GOLDEN, "6.3.1", False), (GOLDEN_632, "6.3.2", True)):
         check_goldens(path, version, floor_hard)
@@ -137,6 +143,7 @@ def test_intervals_match_app_ladder():
 
 
 if __name__ == "__main__":
+    test_forgot_interval_always_uses_relearning_step()
     test_goldens()
     test_kotlin_random()
     test_versioned_fuzz_matches_independent_kotlin_cases()

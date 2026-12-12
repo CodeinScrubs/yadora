@@ -179,7 +179,7 @@ class AddUnitViewModel(val repository: MedReviewRepository) : ViewModel() {
                         // what was already scheduled. A subsequent history edit recomputes from the logs
                         // (which store per-review importance), so this is a one-time convenience reschedule.
                         suspend fun tightenedForImportant(row: StudyUnitEntity): StudyUnitEntity {
-                            val lastReviewedAt = row.lastReviewedAt ?: return row
+                            if (row.lastReviewedAt == null) return row
                             // The per-user interval correction, refreshed from the logs right before it is
                             // used — the review session and a rating correction do the same.
                             runCatching { repository.refreshMemoryModel() }
@@ -194,15 +194,7 @@ class AddUnitViewModel(val repository: MedReviewRepository) : ViewModel() {
                                 // ...and its own weight set, for the same reason.
                                 row.parameterSetId,
                             ).coerceIn(MedScheduler.MIN_INTERVAL_DAYS, MedScheduler.MAX_INTERVAL_DAYS)
-                            val tighterNext = lastReviewedAt + (tighter * 86400000).toLong()
-                            return if (tighterNext < row.nextReviewAt) row.copy(
-                                nextReviewAt = tighterNext,
-                                modelDueAt = tighterNext,
-                                // The model reclaimed the schedule — a stale deferral marker would
-                                // make this honest-scheduling data lie about who chose the date.
-                                deferredUntil = null,
-                                currentIntervalDays = tighter,
-                            ) else row
+                            return TopicEdit.applyImportantInterval(row, tighter)
                         }
                         // The study date is the replay origin: when it moves, the schedule is recomputed
                         // from it atomically with the edit — the whole history of a rated topic, the due

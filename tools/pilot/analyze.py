@@ -158,6 +158,9 @@ def export_problem(d: dict) -> Optional[str]:
     for log in d["reviewLogs"]:
         if not all(_whole(log.get(k)) for k in ("id", "studyUnitId", "reviewedAt")) or not isinstance(log.get("memoryRating"), str):
             return "a review log lacks a whole-number id, topic or time, or a rating"
+        duration = log.get("reviewDurationMs")
+        if duration is not None and (not _whole(duration) or duration < -1):
+            return "reviewDurationMs must be a whole number >= -1 or null"
     return None
 
 
@@ -171,12 +174,12 @@ def load_exports(paths: Sequence[str], warn) -> List[Export]:
         except Exception as e:
             warn(f"{path}: not readable JSON ({e}); skipped")
             continue
+        if isinstance(d, dict) and "backupVersion" in d:
+            warn(f"{path}: this is a full BACKUP, not a research export (it contains titles and notes). "
+                 f"Ask for Settings -> Share research data instead; skipped")
+            continue
         if not isinstance(d, dict) or "reviewLogs" not in d or "studyUnits" not in d:
-            if isinstance(d, dict) and "backupVersion" in d:
-                warn(f"{path}: this is a full BACKUP, not a research export (it contains titles and notes). "
-                     f"Ask for Settings -> Share research data instead; skipped")
-            else:
-                warn(f"{path}: not a Yadora research export; skipped")
+            warn(f"{path}: not a Yadora research export; skipped")
             continue
         problem = export_problem(d)
         if problem:
@@ -865,7 +868,7 @@ def build_rows(e: Export) -> Tuple[List[Row], List[dict]]:
                 scheduler_version=log.get("schedulerVersion", ""),
                 parameter_set=sid,
                 policy=log.get("schedulerPolicyVersion", ""),
-                duration_ms=int(log.get("reviewDurationMs", -1)),
+                duration_ms=log["reviewDurationMs"] if log.get("reviewDurationMs") is not None else -1,
                 lapses_before=lapses,
                 merged=uid in merged,
                 decay=-(sets.get(sid) or ym.DEFAULT_WEIGHTS)[20],
@@ -1588,17 +1591,25 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
 
     # ---- integrity -------------------------------------------------------------------------------------
     rep.h("2. Integrity: did every phone schedule exactly what the rules say?")
-    checked = [r for r in all_rows if r.scheduler_version == "FSRS-6" and not r.merged and r.log_type in ("RECALL", "FIRST_STUDY")]
-    bad = [r for r in checked if r.mismatch]
+    eligible = [r for r in all_rows if r.scheduler_version == "FSRS-6" and not r.merged and r.log_type in ("RECALL", "FIRST_STUDY")]
+    # First study has an interval only. A recall additionally needs its measured elapsed time and both forecasts.
+    checked = [r for r in eligible if r.replayed_interval is not None and
+               (not r.is_recall or (r.stored_elapsed >= 0 and r.predicted is not None and r.replayed_predicted is not None))]
+    bad = [r for r in eligible if r.mismatch]  # A partial comparison can still expose a genuine mismatch.
+    checked_participants = {r.participant for r in checked}
+    without_replay = sorted(e.participant for e in exports if e.participant not in checked_participants)
     issues_total = sum(i["consistency_issues"] for i in inv)
-    summary["integrity"] = dict(checked=len(checked), mismatched=len(bad), consistency_issues=issues_total,
+    summary["integrity"] = dict(eligible=len(eligible), checked=len(checked), mismatched=len(bad),
+                                participants_without_replay=without_replay, consistency_issues=issues_total,
                                 merged_skipped=sum(1 for r in all_rows if r.merged))
-    rep.p(f"Replayed {len(checked)} FSRS-6 logs through tools/pilot/yadora_model.py (checked against py-fsrs 6.3.2, and 6.3.1 for reviews stamped YADORA-8 or earlier): "
-          f"elapsed days, predicted recall and the scheduled interval, fuzz included. "
-          f"**{len(checked) - len(bad)} reproduced exactly, {len(bad)} did not.** "
+    rep.p(f"Fully compared {len(checked)} of {len(eligible)} eligible FSRS-6 logs using tools/pilot/yadora_model.py "
+          f"(checked against py-fsrs 6.3.2 and 6.3.1 for YADORA-8 or earlier). "
+          f"First studies compare the interval. Recalls also compare elapsed days and the stored prediction. "
+          f"**{sum(not r.mismatch for r in checked)} fully matched. {len(bad)} logs had a mismatch in a compared field.** "
           f"Export self-check issues: **{issues_total}**. "
-          f"Topics that went through a merge are skipped ({summary['integrity']['merged_skipped']} logs): a merge "
-          "averages states on purpose.")
+          f"Merged topics skipped: {summary['integrity']['merged_skipped']} logs.")
+    if without_replay:
+        rep.p("Participants without a fully comparable schedule: " + ", ".join(without_replay) + ".")
     if bad:
         rep.p("Every mismatch is a bug report (or a time-zone change on that phone). The first ones:")
         rep.table(["participant", "topic", "log", "local time", "type", "what differs"],
@@ -2050,9 +2061,17 @@ def decide(summary: dict, recalls_pred: List[Row]) -> List[dict]:
         zone_note = (f"; this computer has no time-zone database for {', '.join(sorted(ZONES_WITHOUT_DATABASE))}, so a day "
                      "count near midnight across a daylight-saving change can be this analysis's error, not the phone's: "
                      "install it (python -m pip install tzdata) and run again")
+    checked = integ.get("checked", 0)
+    eligible = integ.get("eligible", checked)
+    missing = len(integ.get("participants_without_replay", []))
+    verdict = "OK"
+    if integ["mismatched"] or integ["consistency_issues"]:
+        verdict = "BUG"
+    elif checked == 0 or checked < eligible or missing:
+        verdict = "WAIT"
     add("D1", "Did every phone schedule exactly what the rules say?",
-        f"{integ['mismatched']} mismatches, {integ['consistency_issues']} self-check issues{zone_note}",
-        "BUG" if integ["mismatched"] or integ["consistency_issues"] else "OK")
+        f"{checked}/{eligible} eligible logs fully compared, {missing} participants without a full comparison, "
+        f"{integ['mismatched']} mismatches, {integ['consistency_issues']} self-check issues{zone_note}", verdict)
 
     # Every group with enough reviews is judged: the published defaults pooled, and each learner's personal set on its
     # own. D2 used to read the defaults only, so a personal set 25 points off was never flagged (an outside audit,
@@ -2226,6 +2245,8 @@ def main(argv=None):
     ap.add_argument("inputs", nargs="+", help="export files and/or folders holding them")
     ap.add_argument("--out", default="pilot_report", help="output folder (default: pilot_report)")
     ap.add_argument("--no-fit", action="store_true", help="skip the pooled refit (faster)")
+    ap.add_argument("--require-complete-replay", action="store_true",
+                    help="for generated test exports, fail on input warnings or a D1 verdict other than OK")
     args = ap.parse_args(argv)
     warnings: List[str] = []
     exports = load_exports(args.inputs, warnings.append)
@@ -2241,7 +2262,12 @@ def main(argv=None):
     for d in summary["decisions"]:
         print(f"  {d['id']:7} {d['verdict']:5} {d['question']}  [{d['result']}]")
     print(f"Report: {os.path.join(args.out, 'report.md')}")
-    return 1 if integ["mismatched"] or integ["consistency_issues"] else 0
+    d1 = next(d["verdict"] for d in summary["decisions"] if d["id"] == "D1")
+    if args.require_complete_replay:
+        for warning in warnings:
+            print(f"warning: {warning}", file=sys.stderr)
+        return int(bool(warnings) or d1 != "OK")
+    return int(d1 == "BUG")
 
 
 if __name__ == "__main__":

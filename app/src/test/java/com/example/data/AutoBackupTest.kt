@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.OutputStream
 import java.time.LocalDateTime
+import java.util.UUID
 
 /** The automatic backup's rules ([AutoBackup]): what is written, what is kept, what is never touched. */
 class AutoBackupTest {
@@ -27,30 +28,31 @@ class AutoBackupTest {
     }
 
     private fun folder() = DirFolder(kotlin.io.path.createTempDirectory("yadora-autobackup").toFile())
+    private val owner = UUID.fromString("12345678-1234-4321-8123-123456789abc")
     private val t0: LocalDateTime = LocalDateTime.of(2026, 9, 24, 21, 30)
 
     @Test fun `a backup is a new dated file with the full contents`() = runBlocking {
         val f = folder()
-        val out = AutoBackup.writeInto(f, t0, topicCount = 12) { it.write("{\"backupVersion\":9}".toByteArray()) }
-        assertEquals(AutoBackup.Outcome.Written("yadora_backup_2026-09-24_213000.json"), out)
-        assertEquals("{\"backupVersion\":9}", java.io.File(f.dir, "yadora_backup_2026-09-24_213000.json").readText())
+        val out = AutoBackup.writeInto(f, owner, t0, topicCount = 12) { it.write("{\"backupVersion\":9}".toByteArray()) }
+        assertEquals(AutoBackup.Outcome.Written("yadora_backup_2026-09-24_213000_$owner.json"), out)
+        assertEquals("{\"backupVersion\":9}", java.io.File(f.dir, "yadora_backup_2026-09-24_213000_$owner.json").readText())
     }
 
     @Test fun `a write that fails part-way leaves no file behind and deletes nothing`() = runBlocking {
         val f = folder()
-        AutoBackup.writeInto(f, t0.minusDays(1), 12) { it.write(1) }
-        val out = AutoBackup.writeInto(f, t0, 12) { it.write("{\"half".toByteArray()); throw java.io.IOException("disk full") }
+        AutoBackup.writeInto(f, owner, t0.minusDays(1), 12) { it.write(1) }
+        val out = AutoBackup.writeInto(f, owner, t0, 12) { it.write("{\"half".toByteArray()); throw java.io.IOException("disk full") }
         assertTrue(out is AutoBackup.Outcome.Failed)
-        assertEquals("only yesterday's good backup remains", listOf("yadora_backup_2026-09-23_213000.json"), f.names())
+        assertEquals("only yesterday's good backup remains", listOf("yadora_backup_2026-09-23_213000_$owner.json"), f.names())
     }
 
     @Test fun `an empty library is never backed up, so old backups are never rotated out by empty ones`() = runBlocking {
         val f = folder()
-        AutoBackup.writeInto(f, t0, 12) { it.write(1) }
+        AutoBackup.writeInto(f, owner, t0, 12) { it.write(1) }
         for (d in 1..40) {
-            assertTrue(AutoBackup.writeInto(f, t0.plusDays(d.toLong()), topicCount = 0) { it.write(1) } is AutoBackup.Outcome.Skipped)
+            assertTrue(AutoBackup.writeInto(f, owner, t0.plusDays(d.toLong()), topicCount = 0) { it.write(1) } is AutoBackup.Outcome.Skipped)
         }
-        assertEquals(listOf("yadora_backup_2026-09-24_213000.json"), f.names())
+        assertEquals(listOf("yadora_backup_2026-09-24_213000_$owner.json"), f.names())
     }
 
     @Test fun `rotation keeps a week of days and six months, and never touches other files`() = runBlocking {
@@ -60,8 +62,8 @@ class AutoBackupTest {
         // A year of daily backups, two on some days.
         for (d in 0 until 365) {
             val at = t0.minusDays(364L - d)
-            AutoBackup.writeInto(f, at, 12) { it.write(1) }
-            if (d % 10 == 0) AutoBackup.writeInto(f, at.plusMinutes(30), 12) { it.write(2) }
+            AutoBackup.writeInto(f, owner, at, 12) { it.write(1) }
+            if (d % 10 == 0) AutoBackup.writeInto(f, owner, at.plusMinutes(30), 12) { it.write(2) }
         }
         val backups = f.names().filter { it.startsWith("yadora_backup_2") }
         assertTrue("foreign files untouched", "notes.txt" in f.names() && "yadora_backup.json" in f.names())
@@ -76,6 +78,25 @@ class AutoBackupTest {
         assertTrue("bounded", backups.size <= AutoBackup.KEEP_DAYS + AutoBackup.KEEP_MONTHS)
     }
 
+    @Test fun `two installations sharing a folder rotate only their own backups and partials`() = runBlocking {
+        val f = folder()
+        val other = UUID.fromString("87654321-4321-4321-8123-cba987654321")
+        val legacy = "yadora_backup_2026-09-24_080000.json"
+        val foreignPartial = "yadora_partial_2026-09-24_080000_$other.json"
+        val ownDuplicate = "yadora_backup_2026-09-24_080000_$owner (1).json"
+        for (name in listOf(legacy, ownDuplicate)) java.io.File(f.dir, name).writeText(name)
+        AutoBackup.writeInto(f, owner, t0, 1) { it.write("A1".toByteArray()) }
+        AutoBackup.writeInto(f, other, t0, 1) { it.write("B1".toByteArray()) }
+        java.io.File(f.dir, foreignPartial).writeText("B partial")
+        AutoBackup.writeInto(f, owner, t0.plusHours(1), 1) { it.write("A2".toByteArray()) }
+        assertFalse(ownDuplicate in f.names())
+        assertFalse(AutoBackup.fileName(t0, owner) in f.names())
+        assertEquals("B1", java.io.File(f.dir, AutoBackup.fileName(t0, other)).readText())
+        assertEquals("A2", java.io.File(f.dir, AutoBackup.fileName(t0.plusHours(1), owner)).readText())
+        assertEquals(legacy, java.io.File(f.dir, legacy).readText())
+        assertEquals("B partial", java.io.File(f.dir, foreignPartial).readText())
+    }
+
     @Test fun `the rotation rule alone`() {
         val names = listOf(
             "yadora_backup_2026-09-24_2130.json", "yadora_backup_2026-09-24_0800.json",
@@ -86,7 +107,7 @@ class AutoBackupTest {
         assertEquals(listOf("yadora_backup_2026-09-24_0800.json"), doomed)
     }
 
-    @Test fun `older minute-only names and a provider's renamed copy are backups too, and are pruned`() {
+    @Test fun `rotation recognizes minute-only dates and provider copies after ownership is checked`() {
         val names = listOf(
             "yadora_backup_2026-09-27_190312.json",      // current: to the second
             "yadora_backup_2026-09-27_1903.json",        // an older build's minute-only name, same day
@@ -101,11 +122,11 @@ class AutoBackupTest {
     /** Two backups seconds apart (the daily job and "Back up now") leave ONE file: the newer, holding the most. */
     @Test fun `two backups moments apart leave one file, the newer`() = runBlocking {
         val f = folder()
-        AutoBackup.writeInto(f, t0, 12) { it.write("{\"older\":1}".toByteArray()) }
-        val out = AutoBackup.writeInto(f, t0.plusSeconds(40), 12) { it.write("{\"newer\":1}".toByteArray()) }
-        assertEquals(AutoBackup.Outcome.Written("yadora_backup_2026-09-24_213040.json"), out)
-        assertEquals(listOf("yadora_backup_2026-09-24_213040.json"), f.names())
-        assertEquals("{\"newer\":1}", java.io.File(f.dir, "yadora_backup_2026-09-24_213040.json").readText())
+        AutoBackup.writeInto(f, owner, t0, 12) { it.write("{\"older\":1}".toByteArray()) }
+        val out = AutoBackup.writeInto(f, owner, t0.plusSeconds(40), 12) { it.write("{\"newer\":1}".toByteArray()) }
+        assertEquals(AutoBackup.Outcome.Written("yadora_backup_2026-09-24_213040_$owner.json"), out)
+        assertEquals(listOf("yadora_backup_2026-09-24_213040_$owner.json"), f.names())
+        assertEquals("{\"newer\":1}", java.io.File(f.dir, "yadora_backup_2026-09-24_213040_$owner.json").readText())
     }
 
     /**
@@ -116,48 +137,48 @@ class AutoBackupTest {
     @Test fun `while a backup is written nothing is named like a backup`() = runBlocking {
         val f = folder()
         var during = emptyList<String>()
-        val out = AutoBackup.writeInto(f, t0, 12) { during = f.names(); it.write("{\"backupVersion\":9}".toByteArray()) }
-        assertEquals(listOf("yadora_partial_2026-09-24_213000.json"), during)
-        assertEquals(AutoBackup.Outcome.Written("yadora_backup_2026-09-24_213000.json"), out)
-        assertEquals(listOf("yadora_backup_2026-09-24_213000.json"), f.names())
-        assertEquals("{\"backupVersion\":9}", java.io.File(f.dir, "yadora_backup_2026-09-24_213000.json").readText())
+        val out = AutoBackup.writeInto(f, owner, t0, 12) { during = f.names(); it.write("{\"backupVersion\":9}".toByteArray()) }
+        assertEquals(listOf("yadora_partial_2026-09-24_213000_$owner.json"), during)
+        assertEquals(AutoBackup.Outcome.Written("yadora_backup_2026-09-24_213000_$owner.json"), out)
+        assertEquals(listOf("yadora_backup_2026-09-24_213000_$owner.json"), f.names())
+        assertEquals("{\"backupVersion\":9}", java.io.File(f.dir, "yadora_backup_2026-09-24_213000_$owner.json").readText())
     }
 
     @Test fun `a write killed half-way never displaces a good backup, and is cleaned up later`() = runBlocking {
         val f = folder()
-        AutoBackup.writeInto(f, t0.withHour(8), 12) { it.write("good".toByteArray()) }
-        java.io.File(f.dir, "yadora_partial_2026-09-24_213000.json").writeText("{\"trunc") // what a killed write leaves
-        AutoBackup.writeInto(f, t0.plusDays(1), 12) { it.write("next".toByteArray()) }
+        AutoBackup.writeInto(f, owner, t0.withHour(8), 12) { it.write("good".toByteArray()) }
+        java.io.File(f.dir, "yadora_partial_2026-09-24_213000_$owner.json").writeText("{\"trunc") // what a killed write leaves
+        AutoBackup.writeInto(f, owner, t0.plusDays(1), 12) { it.write("next".toByteArray()) }
         assertEquals(
             "the day keeps its good backup, and the stale staged file is gone",
-            listOf("yadora_backup_2026-09-24_083000.json", "yadora_backup_2026-09-25_213000.json"), f.names(),
+            listOf("yadora_backup_2026-09-24_083000_$owner.json", "yadora_backup_2026-09-25_213000_$owner.json"), f.names(),
         )
     }
 
     @Test fun `a staged file younger than an hour is left alone`() = runBlocking {
         val f = folder()
-        java.io.File(f.dir, "yadora_partial_2026-09-24_210000.json").writeText("{\"busy") // another phone, still writing
-        AutoBackup.writeInto(f, t0, 12) { it.write(1) }
-        assertTrue(f.names().contains("yadora_partial_2026-09-24_210000.json"))
+        java.io.File(f.dir, "yadora_partial_2026-09-24_210000_$owner.json").writeText("{\"busy") // a recent write from this installation
+        AutoBackup.writeInto(f, owner, t0, 12) { it.write(1) }
+        assertTrue(f.names().contains("yadora_partial_2026-09-24_210000_$owner.json"))
     }
 
     @Test fun `a folder that cannot rename gets the backup under its real name`() = runBlocking {
         val f = object : DirFolder(kotlin.io.path.createTempDirectory("yadora-autobackup").toFile()) {
             override fun canRename(entry: AutoBackup.Folder.Entry) = false
         }
-        val out = AutoBackup.writeInto(f, t0, 12) { it.write("{}".toByteArray()) }
-        assertEquals(AutoBackup.Outcome.Written("yadora_backup_2026-09-24_213000.json"), out)
-        assertEquals(listOf("yadora_backup_2026-09-24_213000.json"), f.names())
+        val out = AutoBackup.writeInto(f, owner, t0, 12) { it.write("{}".toByteArray()) }
+        assertEquals(AutoBackup.Outcome.Written("yadora_backup_2026-09-24_213000_$owner.json"), out)
+        assertEquals(listOf("yadora_backup_2026-09-24_213000_$owner.json"), f.names())
     }
 
     @Test fun `a rename that fails after the write writes the real name instead`() = runBlocking {
         val f = object : DirFolder(kotlin.io.path.createTempDirectory("yadora-autobackup").toFile()) {
             override fun rename(entry: AutoBackup.Folder.Entry, name: String): AutoBackup.Folder.Entry? = null
         }
-        val out = AutoBackup.writeInto(f, t0, 12) { it.write("{\"full\":1}".toByteArray()) }
-        assertEquals(AutoBackup.Outcome.Written("yadora_backup_2026-09-24_213000.json"), out)
-        assertEquals(listOf("yadora_backup_2026-09-24_213000.json"), f.names())
-        assertEquals("{\"full\":1}", java.io.File(f.dir, "yadora_backup_2026-09-24_213000.json").readText())
+        val out = AutoBackup.writeInto(f, owner, t0, 12) { it.write("{\"full\":1}".toByteArray()) }
+        assertEquals(AutoBackup.Outcome.Written("yadora_backup_2026-09-24_213000_$owner.json"), out)
+        assertEquals(listOf("yadora_backup_2026-09-24_213000_$owner.json"), f.names())
+        assertEquals("{\"full\":1}", java.io.File(f.dir, "yadora_backup_2026-09-24_213000_$owner.json").readText())
     }
 
     @Test fun `Back up now always writes, the daily job once a day`() {

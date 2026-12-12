@@ -484,10 +484,26 @@ object BackupManager {
         // let a file with one topic's reviews cut out restore that topic claiming four reviews and holding none
         // (an outside emulator audit, 2026-09-30). Topics in the trash are left out: copies a merge absorbed before
         // 2026-08-06 kept their counts while their reviews moved to the survivor.
-        val withHistory = logs.mapTo(HashSet()) { it.studyUnitId }
+        // Later FIRST_STUDY rows after a merge are exposures, not additional graded reviews.
+        val firstSaved = HashMap<Long, ReviewLogEntity>()
+        val otherGrades = HashMap<Long, Int>()
+        for (log in logs) {
+            val first = firstSaved[log.studyUnitId]
+            if (first == null || log.id < first.id) firstSaved[log.studyUnitId] = log
+            if (log.logType != "FIRST_STUDY") {
+                otherGrades[log.studyUnitId] = (otherGrades[log.studyUnitId] ?: 0) + 1
+            }
+        }
         units.forEachIndexed { i, u ->
-            require(u.reviewCount == 0 || u.deletedAt != null || u.id in withHistory) {
+            val first = firstSaved[u.id]
+            require(u.reviewCount == 0 || u.deletedAt != null || first != null) {
                 "Damaged backup: topic ${i + 1} was reviewed, but the file has no review history for it"
+            }
+            if (fileVersion >= 10 && u.deletedAt == null) {
+                val gradedRows = (otherGrades[u.id] ?: 0) + if (first?.logType == "FIRST_STUDY") 1 else 0
+                require(gradedRows >= u.reviewCount) {
+                    "Damaged backup: topic ${i + 1} has fewer graded reviews than its saved count"
+                }
             }
         }
         // REPLACE-by-id semantics in the restore rely on log ids being unique within the file.
@@ -509,8 +525,10 @@ object BackupManager {
             tmp.outputStream().use { writeBackup(context, it) }
             check(tmp.length() > 0L) { "Safety copy could not be written" }
             val dest = context.filesDir.resolve("last_before_restore_backup.json")
-            if (dest.exists()) dest.delete()
-            check(tmp.renameTo(dest)) { "Safety copy could not be finalized" }
+            java.nio.file.Files.move(
+                tmp.toPath(), dest.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -560,6 +578,12 @@ object BackupManager {
         settings?.let { s ->
             val sp = context.getSharedPreferences("medreview_settings", Context.MODE_PRIVATE)
             val e = sp.edit()
+            // The v10 writer emits only explicit preferences. Omitted portable keys must return to their defaults.
+            // Older formats may never have supported a key. Preserve their existing overlay behavior.
+            if (fileVersion >= 10) {
+                val portableKeys = SETTINGS_STRING_KEYS + SETTINGS_BOOL_KEYS + SETTINGS_FLOAT_KEYS + SETTINGS_INT_KEYS + SETTINGS_LONG_KEYS
+                portableKeys.filterNot(s::has).forEach { key -> e.remove(key) }
+            }
             SETTINGS_STRING_KEYS.forEach { k -> if (s.has(k)) e.putString(k, s.optString(k)) }
             SETTINGS_BOOL_KEYS.forEach { k -> if (s.has(k)) e.putBoolean(k, s.optBoolean(k)) }
             // Settings get the same scepticism as topic rows. A backup is an EDITABLE file from

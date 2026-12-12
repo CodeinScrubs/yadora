@@ -14,6 +14,7 @@ import java.io.OutputStream
 import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.ZoneId
+import java.util.UUID
 
 /**
  * Automatic backups: once a day, a full backup ([BackupManager.writeBackup]) into a folder the learner chose.
@@ -26,7 +27,7 @@ import java.time.ZoneId
  * sync app mirrors (Drive, OneDrive, Syncthing...) survives losing the phone.
  *
  * Rules:
- * - never overwrite: every run writes a new, dated file (`yadora_backup_2026-09-24_213045.json`);
+ * - never overwrite: every run writes a dated file with a device-local owner ID. Rotation leaves unowned legacy files in place;
  * - one backup at a time: choosing a folder starts the daily job AND a "back up now", and on a phone the two ran
  *   at once and left two identical files, the second renamed "… (1).json" by the storage provider and never
  *   pruned (seen on a Samsung, 2026-09-27). Runs are serialised ([runLock]), names carry seconds, and a renamed
@@ -48,6 +49,7 @@ object AutoBackup {
     const val PREF_LAST_OK_FILE = "auto_backup_last_ok_file"
     const val PREF_LAST_ERROR_AT = "auto_backup_last_error_at"
     const val PREF_LAST_ERROR = "auto_backup_last_error"
+    private const val PREF_BACKUP_OWNER = "auto_backup_owner"
     const val KEEP_DAYS = 7
     const val KEEP_MONTHS = 6
 
@@ -82,14 +84,13 @@ object AutoBackup {
         !autoOn && topics >= NUDGE_MIN_TOPICS && now - maxOf(lastManualAt, dismissedAt) > NUDGE_QUIET_MS
 
     /**
-     * A backup's name: date and time to the second. Also recognised: the older minute-only names, and a copy a
-     * storage provider renamed on a clash ("… (1).json"), so both are pruned like any other backup.
+     * After ownership is checked, rotation reads the timestamp and recognizes provider suffixes such as " (1)".
      */
     private val NAME = Regex("""yadora_backup_(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})(\d{2})?(?: \(\d+\))?\.json""")
 
-    fun fileName(at: LocalDateTime): String =
-        "yadora_backup_%04d-%02d-%02d_%02d%02d%02d.json".format(
-            java.util.Locale.ROOT, at.year, at.monthValue, at.dayOfMonth, at.hour, at.minute, at.second,
+    fun fileName(at: LocalDateTime, owner: UUID): String =
+        "yadora_backup_%04d-%02d-%02d_%02d%02d%02d_%s.json".format(
+            java.util.Locale.ROOT, at.year, at.monthValue, at.dayOfMonth, at.hour, at.minute, at.second, owner,
         )
 
     private fun timeOf(name: String): LocalDateTime? = NAME.matchEntire(name)?.groupValues?.let { g ->
@@ -148,12 +149,13 @@ object AutoBackup {
      */
     suspend fun writeInto(
         folder: Folder,
+        owner: UUID,
         at: LocalDateTime,
         topicCount: Int,
         write: suspend (OutputStream) -> Unit,
     ): Outcome {
         if (topicCount <= 0) return Outcome.Skipped("the library is empty")
-        val name = fileName(at)
+        val name = fileName(at, owner)
 
         suspend fun writeTo(target: Folder.Entry): String? = try {
             folder.openOutput(target).use { write(it) }
@@ -181,12 +183,20 @@ object AutoBackup {
             writeTo(entry)?.let { return Outcome.Failed(it) }
         }
 
-        val existing = folder.list()
-        val doomed = toDelete(existing.map { it.name }).toSet()
-        // Never the file just written, whatever name the provider actually gave it.
-        existing.filter { it.name in doomed && it.name != name && it.name != entry.name && it.handle != entry.handle }
-            .forEach { runCatching { folder.delete(it) } }
-        existing.filter { isStaleStaged(it.name, at) && it.handle != entry.handle }.forEach { runCatching { folder.delete(it) } }
+        // A shared tree can contain another phone's full library. Normalize only this installation's
+        // names for rotation, including provider copies ending in " (1).json". Legacy files have no owner.
+        val ownerSuffix = Regex("""_${owner}(?=(?: \(\d+\))?\.json$)""")
+        val ownFiles = folder.list().mapNotNull { file ->
+            val plainName = file.name.replace(ownerSuffix, "")
+            if (plainName != file.name) file to plainName else null
+        }
+        val doomed = toDelete(ownFiles.map { it.second }).toSet()
+        for ((file, plainName) in ownFiles) {
+            if (file.handle == entry.handle || file.name == entry.name || file.name == name) continue
+            if (plainName in doomed || isStaleStaged(plainName, at)) {
+                runCatching { folder.delete(file) }
+            }
+        }
         return Outcome.Written(entry.name)
     }
 
@@ -275,7 +285,13 @@ object AutoBackup {
         val outcome = try {
             val app = context.applicationContext as MedReviewApplication
             val count = app.database.studyUnitDao().countAllOnce()
-            writeInto(SafFolder(context, tree), LocalDateTime.now(ZoneId.systemDefault()), count) { out ->
+            // Device-local preferences are excluded from both transfer and JSON backup. runLock serializes creation.
+            val savedOwner = prefs.getString(PREF_BACKUP_OWNER, null)
+            val owner = savedOwner?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: UUID.randomUUID().also { id ->
+                // If this ID is lost, the next installation ID leaves these backups untouched.
+                prefs.edit { putString(PREF_BACKUP_OWNER, id.toString()) }
+            }
+            writeInto(SafFolder(context, tree), owner, LocalDateTime.now(ZoneId.systemDefault()), count) { out ->
                 BackupManager.writeBackup(context, out)
             }
         } catch (t: Throwable) {

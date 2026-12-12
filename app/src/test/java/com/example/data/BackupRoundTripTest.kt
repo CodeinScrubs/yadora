@@ -109,6 +109,43 @@ class BackupRoundTripTest {
     }
 
     @Test
+    fun `current backup replaces portable preferences and preserves device preferences`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("medreview_settings", Context.MODE_PRIVATE)
+        val originalRetention = com.example.domain.srs.MedScheduler.userRetention
+        try {
+            prefs.edit().remove("desired_retention").remove("exam_date").remove(ResearchId.PREF_KEY)
+                .putString("exam_name", "Source exam").commit()
+            val backup = BackupManager.buildBackupJson(context)
+            prefs.edit().putFloat("desired_retention", 0.97f).putLong("exam_date", 1L)
+                .putString(ResearchId.PREF_KEY, "YD-2345-6789").putString("exam_name", "Destination exam")
+                .putBoolean("device_only_test_key", true).commit()
+
+            BackupManager.restoreFromJson(context, backup)
+            assertFalse(prefs.contains("desired_retention"))
+            assertFalse(prefs.contains("exam_date"))
+            assertFalse(prefs.contains(ResearchId.PREF_KEY))
+            assertEquals("Source exam", prefs.getString("exam_name", null))
+            assertTrue(prefs.getBoolean("device_only_test_key", false))
+            assertEquals(0.90, com.example.domain.srs.MedScheduler.userRetention, 0.000001)
+        } finally {
+            com.example.domain.srs.MedScheduler.userRetention = originalRetention
+        }
+    }
+
+    @Test
+    fun `a legacy backup without preferences preserves the destination setup`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("medreview_settings", Context.MODE_PRIVATE)
+        val file = org.json.JSONObject(BackupManager.buildBackupJson(context))
+        file.put("backupVersion", 2)
+        file.remove("settings")
+        prefs.edit().putFloat("desired_retention", 0.94f).commit()
+        BackupManager.restoreFromJson(context, file.toString())
+        assertEquals(0.94f, prefs.getFloat("desired_retention", 0.90f), 0.000001f)
+    }
+
+    @Test
     fun `export then restore reproduces every table field-for-field`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = (context as MedReviewApplication).database
@@ -340,6 +377,37 @@ class BackupRoundTripTest {
             )
         )
         return unitId to BackupManager.buildBackupJson(context)
+    }
+
+    @Test
+    fun `current backup refuses a truncated history before creating the safety copy`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = (context as MedReviewApplication).database
+        val (id, original) = oneTopicLibrary(context)
+        val backup = org.json.JSONObject(original)
+        backup.getJSONArray("studyUnits").getJSONObject(0).put("reviewCount", 4)
+        val previous = context.filesDir.resolve("last_before_restore_backup.json")
+        previous.writeText("previous safety copy")
+        assertTrue(runCatching { BackupManager.restoreFromJson(context, backup.toString()) }.isFailure)
+        assertEquals("previous safety copy", previous.readText())
+        assertEquals(1, db.reviewLogDao().getLogsForUnitOnce(id).size)
+    }
+
+    @Test
+    fun `a later first-study exposure cannot replace a missing grade`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val (_, original) = oneTopicLibrary(context)
+        val file = org.json.JSONObject(original)
+        val topic = file.getJSONArray("studyUnits").getJSONObject(0)
+        val logs = file.getJSONArray("reviewLogs")
+        val first = logs.getJSONObject(0).put("logType", "FIRST_STUDY")
+        val second = org.json.JSONObject(first.toString()).put("id", first.getLong("id") + 1)
+        // Reverse the serialized order. The lowest saved id is still the first history entry.
+        logs.put(0, second).put(first)
+        topic.put("reviewCount", 2)
+        assertTrue(runCatching { BackupManager.restoreFromJson(context, file.toString()) }.isFailure)
+        topic.put("reviewCount", 1)
+        assertEquals(1, BackupManager.restoreFromJson(context, file.toString()))
     }
 
     /**

@@ -150,7 +150,7 @@ def safe_scale(scale: float) -> float:
 def memory_interval(model: Fsrs6, new_state: State, grade: int, retention: float,
                     first_study: bool, calibration_scale: float = 1.0) -> Tuple[float, float]:
     """(interval, base interval) exactly as MedScheduler.reviewFsrs6 computes them, before fuzz."""
-    if grade == AGAIN and not first_study:
+    if grade == AGAIN:
         return RELEARN_STEP_DAYS, RELEARN_STEP_DAYS
     raw = model.interval_days(new_state.stability, retention) * safe_scale(calibration_scale)
     if first_study:
