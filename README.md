@@ -8,6 +8,7 @@ Data lives in the on-device Room database. Android's phone-to-phone transfer car
 
 Languages: English, فارسی (right-to-left, Persian digits, Jalali calendar), Deutsch.
 
+- **[Data integrity](docs/INTEGRITY.md)** — history ordering, model ownership, backup limits and regression checks.
 - **[Research checks and validation plan](docs/SENSITIVITY.md)** — synthetic comparisons and the evidence still needed.
 - **[Engineering notes](CLAUDE.md)** — historical decisions. For current behavior consult the implementation and [research brief](docs/RESEARCHER_PROMPT.md). Earlier twin comparisons described as “equal time” match modeled effort, or review counts in policy sweeps. No participant hours were measured.
 - **[Export and repository privacy](docs/REPOSITORY_PRIVACY.md)** — handling of private data and historical copies.
