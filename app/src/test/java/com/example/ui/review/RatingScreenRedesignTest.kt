@@ -73,7 +73,11 @@ class RatingScreenRedesignTest {
         waitForText("Studied: $expectedLabel")
         // The selected historical study date must remain present in its own menu, even though it is older than seven days.
         compose.onNodeWithText("Studied: $expectedLabel").performClick()
-        waitForText(expectedLabel)
+        compose.onNodeWithText("today").performClick()
+        waitForText("Studied: today")
+        compose.onNodeWithText("Studied: today").performClick()
+        compose.onNodeWithText(expectedLabel).performClick()
+        waitForText("Studied: $expectedLabel")
     }
 
     @Test

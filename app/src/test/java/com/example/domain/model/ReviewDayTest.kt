@@ -21,6 +21,11 @@ class ReviewDayTest {
     private fun at(zone: ZoneId, y: Int, m: Int, d: Int, h: Int, min: Int = 0): Long =
         LocalDateTime.of(y, m, d, h, min).atZone(zone).toInstant().toEpochMilli()
 
+    @Test fun `extreme neighbour timestamps cannot wrap into a valid correction range`() {
+        assertNull(ReviewDay.correctionRange(Long.MAX_VALUE, null, 0L, berlin))
+        assertNull(ReviewDay.correctionRange(null, Long.MIN_VALUE, 0L, berlin))
+    }
+
     @Test fun `today is saved as just now`() {
         val now = at(tehran, 2026, 10, 9, 21, 15)
         assertEquals(now, ReviewDay.timeForRating(LocalDate.of(2026, 10, 9), now, at(tehran, 2026, 10, 2, 9), tehran))

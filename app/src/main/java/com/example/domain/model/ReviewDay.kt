@@ -53,6 +53,7 @@ object ReviewDay {
      * repository then refused the move, without a word (a production review, 2026-10-10).
      */
     fun correctionRange(previous: Long?, next: Long?, now: Long, zone: ZoneId): ClosedRange<LocalDate>? {
+        if (previous == Long.MAX_VALUE || next == Long.MIN_VALUE) return null
         val earliest = previous?.let { it + 1 }
         val latest = minOf(now, next?.let { it - 1 } ?: now)
         if (earliest != null && earliest > latest) return null

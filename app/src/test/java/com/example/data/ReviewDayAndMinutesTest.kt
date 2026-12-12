@@ -68,7 +68,12 @@ class ReviewDayAndMinutesTest {
         rate(id, now - 10 * day)
         rate(id, now - 5 * day)
         rate(id, now - 20 * day) // saved last, but its entered date is earlier
+        rate(id, now - 20 * day) // tied clock, distinct saves
         val savedOrder = logs(id).map { it.id }
+        assertEquals(4, savedOrder.size)
+        assertEquals(savedOrder, db.reviewLogDao().getLogsForUnitOnce(id).map { it.id })
+        BackupManager.restoreFromJson(app, BackupManager.buildBackupJson(app))
+        assertEquals(savedOrder, db.reviewLogDao().getLogsForUnitOnce(id).map { it.id })
         val displayed = db.reviewLogDao().getLogsForUnit(id).first()
         assertEquals(savedOrder.reversed(), displayed.map { it.id })
     }

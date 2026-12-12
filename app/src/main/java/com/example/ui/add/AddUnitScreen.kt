@@ -1180,9 +1180,9 @@ fun AddUnitScreen(
         val position = ordered.indexOfFirst { it.id == log.id }
         val previousAt = if (position > 0) ordered[position - 1].reviewedAt else null
         val nextAt = if (position >= 0) ordered.getOrNull(position + 1)?.reviewedAt else null
-        val dayRange = remember(log.id, previousAt, nextAt) {
-            com.example.domain.model.ReviewDay.correctionRange(previousAt, nextAt, System.currentTimeMillis(), zone)
-        }
+        fun availableDays(now: Long) = if (position < 0) null else
+            com.example.domain.model.ReviewDay.correctionRange(previousAt, nextAt, now, zone)
+        val dayRange = availableDays(System.currentTimeMillis())
         val originalDay = remember(log.id) { com.example.domain.model.ReviewDay.day(log.reviewedAt, zone) }
         var newDay by androidx.compose.runtime.saveable.rememberSaveable(log.id) { mutableStateOf<java.time.LocalDate?>(null) }
         var showDayPicker by androidx.compose.runtime.saveable.rememberSaveable(log.id) { mutableStateOf(false) }
@@ -1248,7 +1248,14 @@ fun AddUnitScreen(
                     OutlinedButton(onClick = { showDayPicker = true }, enabled = dayRange != null) {
                         Text(fmtDate(noonOf(shownDay)))
                     }
-                    if (dayError && dayRange != null) {
+                    if (dayRange == null) {
+                        Text(
+                            if (fa) "بین زمان مرورهای مجاور تا امروز جای خالی نیست. می‌توانی فقط ارزیابی را اصلاح کنی."
+                            else if (strings.languageCode == "de") "Die benachbarten Einträge lassen bis heute keinen Zeitpunkt frei. Du kannst die Bewertung trotzdem ändern."
+                            else "No time fits between the surrounding reviews up to now. You can still change the rating.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    } else if (dayError) {
                         Text(
                             text = run {
                                 val from = fmtDate(noonOf(dayRange.start))
@@ -1284,13 +1291,20 @@ fun AddUnitScreen(
                         editingLogError = true
                         return@TextButton
                     }
+                    // Revalidate at save time. A clock change or an updated neighbour can invalidate an open picker.
+                    val now = System.currentTimeMillis()
+                    val movedTo = newDay?.takeIf { it != originalDay }?.let { day ->
+                        val range = availableDays(now)
+                        if (range == null || day !in range) {
+                            newDay = null
+                            dayError = true
+                            return@TextButton
+                        }
+                        com.example.domain.model.ReviewDay.timeForCorrection(day, log.reviewedAt, previousAt, nextAt, now, zone)
+                    }
                     editingLogSaving = true
                     editingLogError = false
                     editingLogFailed = false
-                    // A moved day keeps the review's own hour, inside its neighbours (ReviewDay.timeForCorrection).
-                    val movedTo = newDay?.takeIf { it != originalDay }?.let { day ->
-                        com.example.domain.model.ReviewDay.timeForCorrection(day, log.reviewedAt, previousAt, nextAt, System.currentTimeMillis(), zone)
-                    }
                     viewModel.editReviewRating(log.id, mem, und, movedTo) { success ->
                         editingLogSaving = false
                         if (success) {

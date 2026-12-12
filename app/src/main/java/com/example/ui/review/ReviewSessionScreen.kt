@@ -1589,8 +1589,9 @@ private fun ReviewDayChip(
         )
         val recentStart = maxOf(earliest, today.minusDays(6))
         val recentDays = (0L..6L).map { today.minusDays(it) }.filter { it >= earliest }
-        // A first study can be older than a week. Keep its actual selected date visible in the menu.
-        val options = if (chosen < recentStart && chosen >= earliest) listOf(chosen) + recentDays else recentDays
+        // Keep the original study day available even after the learner tries a more recent day.
+        val anchor = if (firstStudy) earliest else chosen
+        val options = if (anchor >= earliest && anchor < recentStart) listOf(anchor) + recentDays else recentDays
         androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             options.forEach { option ->
                 androidx.compose.material3.DropdownMenuItem(
