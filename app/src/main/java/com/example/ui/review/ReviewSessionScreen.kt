@@ -818,7 +818,18 @@ fun ReviewSessionScreen(
     // (null = today, saved as "finished just now"; otherwise an epoch day, ReviewDay). Reset for every topic, like the
     // method row: a remembered choice would record an estimate nobody gave. Saved across rotation.
     var studyMinutes by rememberSaveable(currentTopicKey) { androidx.compose.runtime.mutableIntStateOf(com.example.domain.model.StudyMinutes.NOT_GIVEN) }
-    var reviewedOnEpochDay by rememberSaveable(currentTopicKey) { mutableStateOf<Long?>(null) }
+    val initialFirstStudyDay = currentUnitState
+        ?.takeIf { MedScheduler.effectiveReviewNumber(it.reviewCount) == 0 }
+        ?.let {
+            com.example.domain.model.ReviewDay.defaultFirstStudyDate(
+                it.studiedAt, System.currentTimeMillis(), java.time.ZoneId.systemDefault(),
+            ).toEpochDay()
+        }
+    // A first rating records the original study date even when the learner opens Today later.
+    // Include studiedAt in the saveable key so returning from Edit with a changed study date refreshes the default.
+    var reviewedOnEpochDay by rememberSaveable(currentTopicKey, currentUnitState?.studiedAt) {
+        mutableStateOf<Long?>(initialFirstStudyDay)
+    }
     // Only a Questions review carries a score; unticking Questions drops what was typed.
     fun scoreOrNull(field: String): Int? =
         if (com.example.domain.model.ReviewMethod.Questions in reviewMethods) field.trim().toIntOrNull() else null
@@ -1541,9 +1552,9 @@ private fun ReviewCardLayout(
 }
 
 /**
- * "Reviewed: today ▾": the day the review (or the first study) happened (the owner's decision, 2026-10-09). The rating is
- * saved as finished just now unless the learner says it was yesterday or an earlier day, back to the topic's previous
- * review ([com.example.domain.model.ReviewDay]). A week at most here; an older slip is corrected from the topic's history.
+ * "Reviewed: today ▾": the day the review (or first study) happened. Later reviews offer the last seven days; a first
+ * study also keeps its recorded study date selectable when it is older than a week. Older review-date mistakes are
+ * corrected from the topic's history.
  */
 @Composable
 private fun ReviewDayChip(
@@ -1576,17 +1587,16 @@ private fun ReviewDayChip(
             label = { Text("$prefix ${label(chosen)}") },
             trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null) },
         )
+        val recentStart = maxOf(earliest, today.minusDays(6))
+        val recentDays = (0L..6L).map { today.minusDays(it) }.filter { it >= earliest }
+        // A first study can be older than a week. Keep its actual selected date visible in the menu.
+        val options = if (chosen < recentStart && chosen >= earliest) listOf(chosen) + recentDays else recentDays
         androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            var day = today
-            var shown = 0
-            while (day >= earliest && shown < 7) {
-                val option = day
+            options.forEach { option ->
                 androidx.compose.material3.DropdownMenuItem(
                     text = { Text(label(option)) },
                     onClick = { onChoose(if (option == today) null else option.toEpochDay()); open = false },
                 )
-                day = day.minusDays(1)
-                shown++
             }
         }
     }

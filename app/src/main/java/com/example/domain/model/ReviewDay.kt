@@ -19,6 +19,13 @@ object ReviewDay {
     fun day(millis: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
 
     /**
+     * A first rating describes the original study, not the later day on which the learner opens Today.
+     * Use the recorded study day, clamped to today so a planned/future date cannot become a future review.
+     */
+    fun defaultFirstStudyDate(studiedAt: Long, now: Long, zone: ZoneId): LocalDate =
+        minOf(day(studiedAt, zone), day(now, zone))
+
+    /**
      * The earliest day a NEW rating may claim: the day of the topic's last review, or for a topic never rated the day it
      * was studied. Never after today.
      */

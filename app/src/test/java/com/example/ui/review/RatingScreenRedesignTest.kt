@@ -40,6 +40,43 @@ class RatingScreenRedesignTest {
     }
 
     @Test
+    fun `a first rating opened later defaults to the recorded study date`() {
+        val app = ApplicationProvider.getApplicationContext<MedReviewApplication>()
+        val now = System.currentTimeMillis()
+        val day = 86_400_000L
+        val zone = ZoneId.systemDefault()
+        val studiedAt = now - 20 * day
+        val id = runBlocking {
+            app.repository.insertUnit(
+                StudyUnitEntity(
+                    title = "Delayed first rating test", studyType = "Topic", stability = 1.0, difficulty = 5.0,
+                    retrievability = 1.0, state = "New", studiedAt = studiedAt,
+                    nextReviewAt = studiedAt, modelDueAt = studiedAt, memoryModel = "FSRS-6",
+                )
+            )
+        }
+        compose.setContent {
+            MyApplicationTheme(languageCode = "en") {
+                CompositionLocalProvider(LocalStrings provides EnglishStrings) {
+                    ReviewSessionScreen(repository = app.repository, unitId = id, onNavigateToEdit = {}, onFinish = {})
+                }
+            }
+        }
+        waitForText("How difficult was this topic?")
+        // The first-study flow uses difficulty labels (Easy / Medium / Hard), not recall grades.
+        compose.onNodeWithText("Medium").performClick()
+        waitForText(EnglishStrings.understandingNowQuestion)
+
+        val expectedDay = ReviewDay.defaultFirstStudyDate(studiedAt, System.currentTimeMillis(), zone)
+        val expectedMillis = expectedDay.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val expectedLabel = com.example.ui.i18n.AppDate.weekdayDate(false, expectedMillis, false)
+        waitForText("Studied: $expectedLabel")
+        // The selected historical study date must remain present in its own menu, even though it is older than seven days.
+        compose.onNodeWithText("Studied: $expectedLabel").performClick()
+        waitForText(expectedLabel)
+    }
+
+    @Test
     fun `Forgot asks about understanding, and the review's day and minutes are what the log records`() {
         val app = ApplicationProvider.getApplicationContext<MedReviewApplication>()
         val now = System.currentTimeMillis()
