@@ -200,10 +200,31 @@ def test_review_time_reports_coverage_before_the_minutes():
     t = analyze.review_time(dict(reviewLogs=logs, eventLogs=[dict(type="REVIEW_DATE_CORRECTED", detail="log=3 upto=4")]))
     assert (t["logs"], t["given"], t["first_studies_given"], t["reviews_given"]) == (4, 3, 1, 2), t
     assert t["first_study_median"] == 60 and t["review_median"] == 25, t
-    assert t["by_method"]["Questions only"] == dict(n=1, median=20) and t["by_method"]["Reading only"] == dict(n=1, median=30), t
+    assert t["by_method"]["Questions only"] == dict(n=1, median=20, median_is_lower_bound=False) and t["by_method"]["Reading only"] == dict(n=1, median=30, median_is_lower_bound=False), t
     assert (t["with_save_time"], t["saved_later"], t["date_corrections"]) == (3, 1, 1), t
     empty = analyze.review_time(dict(reviewLogs=[dict(id=1, logType="RECALL", reviewedAt=base)]))
     assert empty["given"] == 0 and empty["review_median"] is None, empty
+    assert t["first_study_median_is_lower_bound"] and not t["review_median_is_lower_bound"]
+    assert t["censored"] == 1 and t["missing"] == 1 and t["censored_fraction"] == 1 / 3
+    assert t["buckets"] == {"60+": 1, "20": 1, "30": 1}
+    pair = dict(exportVersion=16, studyUnits=[], reviewLogs=[
+        dict(id=i, studyUnitId=1, reviewedAt=base, logType="RECALL", memoryRating="Good", studyMinutes=x)
+        for i, x in enumerate((45, 60), 1)])
+    assert analyze.export_problem(pair) is None
+    lower = analyze.review_time(pair)
+    assert lower["review_median"] == 52.5 and lower["review_median_is_lower_bound"]
+    pair["exportVersion"] = 17
+    assert analyze.export_problem(pair)
+    for record in pair["reviewLogs"]:
+        record["studyMinutesCensored"] = record["studyMinutes"] == 60
+    assert analyze.export_problem(pair) is None and analyze.review_time(pair) == lower
+    for bad in (False, 1, "true", None):
+        pair["reviewLogs"][1]["studyMinutesCensored"] = bad
+        assert analyze.export_problem(pair)
+    pair["reviewLogs"][1]["studyMinutesCensored"] = False
+    for bad in (0, -2, 1441, 1.5, True, "10"):
+        pair["reviewLogs"][1]["studyMinutes"] = bad
+        assert analyze.export_problem(pair)
     print("review time: coverage first, not given is never zero, a backdated save is counted apart")
 
 

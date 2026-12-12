@@ -226,6 +226,11 @@ class ReviewDayAndMinutesTest {
         BackupManager.restoreFromJson(app, json)
         assertEquals("every field back, the new two included", stored, logs(id))
 
+        val exported = org.json.JSONObject(AnalyticsExporter.buildJson(app)).getJSONArray("reviewLogs")
+        assertEquals(false, exported.getJSONObject(0).getBoolean("studyMinutesCensored"))
+        assertEquals(true, exported.getJSONObject(1).getBoolean("studyMinutesCensored"))
+        assertEquals(60, exported.getJSONObject(1).getInt("studyMinutes"))
+
         // A v9 file has neither field: restored as not given / not recorded.
         val old = org.json.JSONObject(json).apply {
             put("backupVersion", 9)

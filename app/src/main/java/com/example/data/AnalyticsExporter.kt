@@ -65,6 +65,7 @@ object AnalyticsExporter {
         put("studyMinutes", "The learner's rough estimate of how long this review or first study took, from quick choices " +
             "(10, 20, 30, 45, 60 = 60 or more); -1 = not given, which is NOT zero. Optional and often skipped, so report how " +
             "many reviews carry one before using it. Not reviewDurationMs (the seconds the rating screen was open).")
+        put("studyMinutesCensored", "True for the 60+ choice. Its value is a lower bound. False also for missing (-1).")
         put("loggedAt", "When the review was saved, on the phone's clock. reviewedAt is when it happened: the learner can say it " +
             "was an earlier day ('Reviewed: yesterday', then reviewedAt is that day at this hour) or correct the day later " +
             "(REVIEW_DATE_CORRECTED). -1 = saved before export v16.")
@@ -226,7 +227,8 @@ object AnalyticsExporter {
         // v16 (2026-10-09, the owner's redesign): per log the learner's optional minutes (studyMinutes) and when it was
         // saved (loggedAt) as against when it happened (reviewedAt, which can be an earlier day); REVIEW_DATE_CORRECTED;
         // the understanding question after Forgot; and the anchored rating definition (ratingDef=2 in REVIEW_FORECAST).
-        root.put("exportVersion", 16)
+        // v17 makes the open-ended duration category explicit, including for restored v16 estimates.
+        root.put("exportVersion", 17)
         root.put("participantId", ResearchId.get(context))
         root.put("exportedAt", System.currentTimeMillis())
         root.put("appVersionName", com.example.BuildConfig.VERSION_NAME) // never goes stale on version bumps
@@ -527,6 +529,7 @@ object AnalyticsExporter {
                 put("questionsTotal", l.questionsTotal)
                 put("sessionKind", l.sessionKind ?: JSONObject.NULL)
                 put("studyMinutes", l.studyMinutes)
+                put("studyMinutesCensored", l.studyMinutes == com.example.domain.model.StudyMinutes.OPEN_ENDED)
                 put("loggedAt", l.loggedAt)
             })
         }

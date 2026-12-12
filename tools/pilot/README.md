@@ -92,3 +92,14 @@ is a conservative diagnostic heuristic, not a claim of adequate power. The compa
 observational: differing topics, elapsed time, grade semantics, source quality and self-selected
 methods can confound it. A significant gap is a reason to investigate, never an automatic change
 to scheduling or proof that one study method caused better retention.
+
+
+### Optional estimates in research exports
+
+Version 16 introduced `studyMinutes`. Version 17 adds a Boolean `studyMinutesCensored` for every log.
+A choice of 60+ is stored as 60 with the flag set. Earlier v16 files encode the same choice without a flag.
+Missing estimates (-1 or absent in legacy exports) contribute to the denominator only. No database migration
+is needed. `analyze.py` reports coverage, bucket counts, the fraction censored among estimates given and
+separate medians for first studies and reviews. For 45 and 60+ the median is at least 52.5 minutes.
+JSON and CSV pair the numeric median with a lower-bound flag. Report these together. Review-screen duration
+is a separate app interaction measure. Neither quantity measures overall study time.

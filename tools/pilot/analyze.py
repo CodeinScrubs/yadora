@@ -158,6 +158,12 @@ def export_problem(d: dict) -> Optional[str]:
     for log in d["reviewLogs"]:
         if not all(_whole(log.get(k)) for k in ("id", "studyUnitId", "reviewedAt")) or not isinstance(log.get("memoryRating"), str):
             return "a review log lacks a whole-number id, topic or time, or a rating"
+        minutes = log.get("studyMinutes")
+        if minutes is not None and (not _whole(minutes) or not (minutes == -1 or 1 <= minutes <= 1440)):
+            return "studyMinutes must be -1 or a whole number in 1..1440"
+        if d.get("exportVersion", 0) >= 17 and (
+                minutes is None or log.get("studyMinutesCensored") is not (minutes == 60)):
+            return "studyMinutesCensored must explicitly identify the 60+ category"
         duration = log.get("reviewDurationMs")
         if duration is not None and (not _whole(duration) or duration < -1):
             return "reviewDurationMs must be a whole number >= -1 or null"
@@ -453,6 +459,12 @@ def review_time(d: dict) -> dict:
     def med(xs):
         return statistics.median(xs) if xs else None
 
+    def bounded(xs):
+        # The UI has always encoded 60+ as 60. Compare both possible extremes of open-ended
+        # observations to handle even samples and imported values above 60. Never serialize infinity.
+        return 60 in xs and med([math.inf if x == 60 else x for x in xs]) > med(xs)
+
+    buckets = Counter("60+" if l["studyMinutes"] == 60 else str(l["studyMinutes"]) for l in given)
     by_type = {t: [int(l["studyMinutes"]) for l in given if l.get("logType") == t] for t in ("FIRST_STUDY", "RECALL")}
     by_method: Dict[str, List[int]] = defaultdict(list)
     for l in given:
@@ -464,7 +476,12 @@ def review_time(d: dict) -> dict:
     return dict(logs=len(logs), given=len(given), first_study_median=med(by_type["FIRST_STUDY"]),
                 first_studies_given=len(by_type["FIRST_STUDY"]), review_median=med(by_type["RECALL"]),
                 reviews_given=len(by_type["RECALL"]),
-                by_method={k: dict(n=len(v), median=med(v)) for k, v in sorted(by_method.items())},
+                missing=len(logs) - len(given), buckets=dict(buckets), censored=buckets["60+"],
+                censored_fraction=buckets["60+"] / len(given) if given else None,
+                first_study_median_is_lower_bound=bounded(by_type["FIRST_STUDY"]),
+                review_median_is_lower_bound=bounded(by_type["RECALL"]),
+                by_method={k: dict(n=len(v), median=med(v), median_is_lower_bound=bounded(v))
+                           for k, v in sorted(by_method.items())},
                 with_save_time=len(saved), saved_later=len(later), date_corrections=moved)
 
 
@@ -1514,6 +1531,7 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
         summary.setdefault("time_zones", {})[e.participant] = zones
         changes = settings_timeline(d, e.tz)
         summary.setdefault("settings_changes", {})[e.participant] = changes
+        minutes = review_time(d)
         info = dict(
             file=os.path.basename(e.path), export_version=d.get("exportVersion"), app=f"{d.get('appVersionName')} ({d.get('appVersionCode')})",
             device=f"{(d.get('device') or {}).get('manufacturer', '?')} {(d.get('device') or {}).get('model', '?')} / SDK {(d.get('device') or {}).get('sdkInt', '?')}",
@@ -1535,8 +1553,10 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
                                    and e.get("unitId") is not None and as_int(parse_detail(e.get("detail")).get("log")) is not None),
             date_corrections=sum(1 for e in d.get("eventLogs") or [] if e.get("type") == "REVIEW_DATE_CORRECTED"
                                  and e.get("unitId") is not None and as_int(parse_detail(e.get("detail")).get("log")) is not None),
-            minutes_given=review_time(d)["given"], minutes_median=review_time(d)["review_median"],
-            saved_later=review_time(d)["saved_later"],
+            minutes_given=minutes["given"], minutes_missing=minutes["missing"],
+            minutes_censored=minutes["censored"], minutes_censored_fraction=minutes["censored_fraction"],
+            minutes_median=minutes["review_median"], minutes_median_is_lower_bound=minutes["review_median_is_lower_bound"],
+            saved_later=minutes["saved_later"],
             opened_from_reminder=rd["opened"], reviewed_after_reminder=rd["reviewed_same_day"],
             older_exports=len(e.older_files), logs_missing_from_newest=e.missing_logs, topics_missing_from_newest=e.missing_topics,
             snapshot_days=ld["days"], median_overdue=ld.get("overdue_median"), max_overdue=ld.get("overdue_max"),
@@ -1704,17 +1724,24 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
     times = {e.participant: review_time(e.data) for e in exports}
     summary["review_time"] = times
     if any(t["given"] or t["with_save_time"] for t in times.values()):
-        rep.p("**Review time: the learner's own minutes.** From export version 16 a rating can carry a rough estimate "
+        def show_median(row, key):
+            return ("≥" if row[key + "_is_lower_bound"] else "") + fmt(row[key], 1)
+
+        rep.p("**Optional estimates.** 60+ is right-censored. ≥ marks a lower bound on the median. "
+              "Coverage excludes no eligible reviews. The censored percentage uses estimates given as denominator. "
+              "These estimates do not measure total study time. From export version 16 a rating can carry a rough estimate "
               "(10, 20, 30, 45 or 60+ minutes), optional and often skipped, so the coverage column comes first: before "
               "reading a median as the cost of a review, compare the reviews with an estimate to those without (topic, "
               "method, stage). It is what decides whether a syllabus fits the study time (RESEARCH.md §2.8). Saved later "
               f"counts reviews logged {SAVED_LATER_H}+ hours after the time they happened at (\"Reviewed: yesterday\"), and "
               "day corrections the logged reviews moved to another day from the topic's history.")
-        rep.table(["participant", "reviews and first studies", "with minutes", "median: first study / review",
+        rep.table(["participant", "reviews and first studies", "with minutes", "missing", "minutes × count", "60+ (of given)", "median: first study / review",
                    "review median by method (n)", "saved later", "day corrections"],
                   [[pid, t["logs"], f"{t['given']} ({fmt_p(t['given'] / t['logs'] if t['logs'] else None)})",
-                    f"{fmt(t['first_study_median'], 0)} / {fmt(t['review_median'], 0)}",
-                    "; ".join(f"{k} {fmt(v['median'], 0)} ({v['n']})" for k, v in t["by_method"].items()) or "–",
+                    t["missing"], ", ".join(f"{k} × {v}" for k, v in sorted(t["buckets"].items())) or "–",
+                    f"{t['censored']} ({fmt_p(t['censored_fraction'])})",
+                    f"{show_median(t, 'first_study_median')} / {show_median(t, 'review_median')}",
+                    "; ".join(f"{k} {show_median(v, 'median')} ({v['n']})" for k, v in t["by_method"].items()) or "–",
                     t["saved_later"], t["date_corrections"]]
                    for pid, t in times.items()])
     elif all((e.data.get("exportVersion") or 0) < 16 for e in exports):
@@ -2228,7 +2255,8 @@ def write_csvs(out_dir: str, rows: List[Row], topics: List[dict], summary: dict)
                 "reminder_days", "days_without_reminder", "reminder_fires", "late_reminders", "safety_net_reminders",
                 "reminder_health_problems", "opened_from_reminder", "reviewed_after_reminder", "rating_corrections",
                 "snapshot_days", "median_overdue", "max_overdue", "days_held_back", "overdue_trend_per_30d", "app_builds",
-                "time_zones", "settings_changes", "date_corrections", "minutes_given", "minutes_median", "saved_later"]
+                "time_zones", "settings_changes", "date_corrections", "minutes_given", "minutes_missing",
+                "minutes_censored", "minutes_censored_fraction", "minutes_median", "minutes_median_is_lower_bound", "saved_later"]
         w = csv.writer(f)
         w.writerow(keys)
         for pid, i in summary["participants"].items():

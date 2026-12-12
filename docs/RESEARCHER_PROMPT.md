@@ -1,9 +1,23 @@
 # Research brief: the mathematics of Yadora's review scheduler
 
 *Historical brief originally written on 3 October 2026. This revision describes the repository state reviewed on
-1 December 2026. Verify every implementation detail against the current source and the current export schema before
+12 December 2026 (app 1.1, build 4, research export v17). Verify every implementation detail against the current source and the current export schema before
 using this brief; the source tree and `docs/PILOT.md` are authoritative if this document drifts. The questions below
 are scientific and do not authorize changes to the production scheduler.*
+
+## Changes and implementation references
+
+Compared with the October brief, the first rating now defaults to the topic’s recorded study day, capped at today.
+The learner can select another allowed day. Recall ratings default to today. The difficulty choices for an initial
+study are Easy, Medium and Hard. Subsequent recall includes Forgot, which also asks about understanding.
+See `ReviewSessionScreen.kt`, `ReviewDay.kt` and `MedReviewRepository.rateUnit`. A response describes perceived
+recall. An optional question score is self-entered and is not an independent assessment.
+
+Read `reviewedAt` as the date of the study or review and `loggedAt` as the save time where available.
+A correction can change the former. Replay each topic by saved log ID. See `AnalyticsExporter.kt` fields
+`historyOrder`, `loggedAt`, `studyMinutes` and `studyMinutesCensored`. The optional 60+ estimate is a lower
+bound in both v16 and v17. Only v17 writes the flag. The scheduler and replay use the recorded policy and parameter
+set for each log. The implementation lives in `MedScheduler.kt` and `yadora_model.py`. Pilot status remains unconfirmed.
 
 ## 0. What we need, and the standard
 

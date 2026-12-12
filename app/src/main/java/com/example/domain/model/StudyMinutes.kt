@@ -14,7 +14,8 @@ object StudyMinutes {
     const val NOT_GIVEN = -1
 
     /** The quick choices, in minutes; the last means that many or more. */
-    val CHOICES = listOf(10, 20, 30, 45, 60)
+    const val OPEN_ENDED = 60
+    val CHOICES = listOf(10, 20, 30, 45, OPEN_ENDED)
 
     /** A stored value is either not given or a plausible whole number of minutes (a day at most). */
     fun isValid(minutes: Int): Boolean = minutes == NOT_GIVEN || minutes in 1..24 * 60
