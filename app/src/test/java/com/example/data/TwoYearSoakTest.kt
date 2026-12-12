@@ -42,7 +42,7 @@ import java.time.ZoneId
  *   inconsistencies, a pure replay of every topic's history must reproduce the live row, and a backup must
  *   restore to the same data;
  * - and the twin claim is checked on this real schedule: on exam day the learner must know far more than
- *   a twin who spent exactly the same review time on topics picked at random.
+ *   a twin with the same modeled review budget (success 1, lapse 1.5) spent on topics picked at random.
  *
  * The export is written to app/build/soak/export.json; CI replays every review in it with
  * tools/pilot/analyze.py, which fails on a single mismatch.
@@ -223,7 +223,7 @@ class TwoYearSoakTest {
             reviews += dayReviews
             maxDayReviews = maxOf(maxDayReviews, dayReviews)
 
-            // The twin: the same review time today, spent on topics picked at random.
+            // The twin: the same modeled review effort today, spent on topics picked at random.
             val pool = order.filter { twinMemory.getValue(it).lastDay < d }.shuffled(twinRnd)
             var budget = dayCost - twinDebt
             for (id in pool) {
@@ -245,11 +245,11 @@ class TwoYearSoakTest {
         val weakestTenth = yadora.sorted().take(yadora.size / 10).average()
         val at90 = yadora.count { it >= 0.9 }.toDouble() / yadora.size
         println("SOAK: ${order.size} topics, $reviews reviews (busiest day $maxDayReviews), $deferrals deferrals")
-        println("SOAK: exam day recall Yadora ${"%.4f".format(yadoraMean)}, random twin at equal time ${"%.4f".format(twinMean)}")
+        println("SOAK: exam day recall Yadora ${"%.4f".format(yadoraMean)}, random twin at equal modeled review effort ${"%.4f".format(twinMean)}")
         println("SOAK: Yadora topics at 90%+ ${"%.4f".format(at90)}, weakest tenth ${"%.4f".format(weakestTenth)}")
 
         // The twin claim, on the real schedule.
-        assertTrue("Yadora on exam day ($yadoraMean) must beat random review at equal time ($twinMean) by 4+ points",
+        assertTrue("Yadora on exam day ($yadoraMean) must beat random review at equal modeled review effort ($twinMean) by 4+ points",
             yadoraMean > twinMean + 0.04)
         // Measured 0.966 on 2026-09-24; the bar leaves room for a deliberate scheduling change to move it a little.
         assertTrue("with the final push, nearly everything is known on exam day: $yadoraMean", yadoraMean > 0.95)

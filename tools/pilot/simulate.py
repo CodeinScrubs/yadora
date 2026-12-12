@@ -2,7 +2,7 @@
 The identical-twins question, simulated.
 
 Two students with the SAME memory, the SAME classes (the same new topics on the same days) and the SAME
-daily review time. One reviews what Yadora schedules. The other reviews too, but chooses topics without
+daily modeled review budget. One reviews what Yadora schedules. The other reviews too, but chooses topics without
 a schedule. A year later both take one quiz on everything they studied. Who remembers more, by how much,
 and does the answer survive a learner who forgets faster or slower than the model assumes, dishonest
 ratings, missed days and a holiday?
@@ -25,8 +25,8 @@ Modelling choices, stated so they can be argued with:
     Hard / Medium / Easy with 0.25 / 0.55 / 0.20.
   * Both twins' memories update with the same FSRS-6 equations. The scheduler never sees the true state,
     only the ratings, exactly as in the app.
-  * "Same time": each day the unscheduled twin spends the same review budget the Yadora twin spent. A
-    review that finds the topic forgotten costs FAIL_COST units (relearning is slower), a success 1.
+  * "Matched modeled effort": each day the unscheduled twin spends the same modeled budget as the scheduled twin. A
+    review that finds the topic forgotten costs fail_cost units (default 1.5) (relearning is slower), a success 1.
   * Reviews happen in the evening (0.8 of the way through the day); a topic is offered from 00:00 of the
     calendar day its due timestamp falls on, as the app does.
   * Understanding repair and "Important" are left out: they change which topics get extra time, which is
@@ -75,6 +75,7 @@ class Scenario:
     skip_day_rate: float = 0.0     # share of days the Yadora twin does no reviews at all
     holiday: Optional[tuple] = None  # (first_day, length): nobody reviews or studies
     fail_cost: float = 1.5
+    same_day_updates: bool = True  # latent learner only, never the production scheduling rule
     calibration: bool = True
     baseline: str = "random"       # random | recent | cycle | cram | half-cram
     # Announced exam on the last day: for the final `sweep_days`, both twins review at `sweep_capacity` topics a
@@ -124,7 +125,8 @@ class Result:
 class TrueMemory:
     """The learner's actual memory: FSRS-6 with time dilated by 1/k."""
 
-    def __init__(self, weights, k: float):
+    def __init__(self, weights, k: float, same_day_updates: bool = True):
+        self.same_day_updates = same_day_updates
         self.m = ym.Fsrs6(weights)
         self.k = k
 
@@ -142,6 +144,8 @@ class TrueMemory:
         # into a "same-day" one.
         m, st = self.m, ym.State(topic.true_s, topic.true_d)
         real = day - topic.last_day
+        if real == 0 and not self.same_day_updates:
+            return
         r = m.retrievability(real / self.k, st.stability)
         d = m.next_difficulty(st.difficulty, grade)
         if real < 1:
@@ -222,7 +226,7 @@ def make_classes(sc: Scenario, seed: int) -> List[List[int]]:
 def run_yadora(sc: Scenario, classes: List[List[int]], seed: int):
     """The Yadora twin. Returns (Result, cost spent on reviews each day)."""
     sched = ym.Fsrs6(sc.sched_weights)
-    mem = TrueMemory(sc.true_weights, sc.k_true)
+    mem = TrueMemory(sc.true_weights, sc.k_true, sc.same_day_updates)
     rng = random.Random(seed * 7919 + 1)
     topics: List[Topic] = []
     cal_scale = 1.0
@@ -296,13 +300,13 @@ def run_yadora(sc: Scenario, classes: List[List[int]], seed: int):
 
 
 def run_other(sc: Scenario, classes: List[List[int]], seed: int, daily_cost: List[float]) -> Result:
-    """The twin without a schedule, given exactly the review time the Yadora twin spent.
+    """The twin without a schedule, given the modeled review effort the Yadora twin spent.
 
     random / recent / cycle spend each day's time on that day. cram saves ALL of it for the last four weeks
     (the familiar "review everything before the exam"), and half-cram spreads half through the year at
-    random and saves half. Same total hours in every case.
+    random and saves half. Same total modeled effort in every case.
     """
-    mem = TrueMemory(sc.true_weights, sc.k_true)
+    mem = TrueMemory(sc.true_weights, sc.k_true, sc.same_day_updates)
     rng = random.Random(seed * 7919 + 2)
     topics: List[Topic] = []
     reviews, cost = 0, 0.0
@@ -319,9 +323,9 @@ def run_other(sc: Scenario, classes: List[List[int]], seed: int, daily_cost: Lis
         for day in range(sc.days - cram_days, sc.days):
             budgets[day] += total / 2 / cram_days
 
-    # EQUAL TIME, causally: a review is started while any of the day's time is left and costs what its outcome
+    # equal modeled review effort, causally: a review is started while any of the day's budget is left and costs what its outcome
     # costs (1, or fail_cost when forgotten), so a day can end over budget. That overspend used to be forgiven,
-    # which gave this twin 2.3-2.6% more time than the Yadora twin (an outside audit, 2026-09-27); it now comes
+    # which gave this twin 2.3-2.6% more effort units than the Yadora twin (an outside audit, 2026-09-27); it now comes
     # off the next day, so the totals agree to within one review. No review's outcome is known before it starts.
     debt = 0.0
     for day in range(sc.days):
@@ -375,7 +379,7 @@ def run_pair(sc: Scenario, seed: int):
 
 
 def choose_baseline(kind: str, pool: List[Topic], day: int, rng: random.Random) -> List[Topic]:
-    """An ordering of candidate topics for one day; the caller stops when the day's time is spent."""
+    """An ordering of candidate topics for one day; the caller stops when the day's budget is spent."""
     if kind == "random":
         order = pool[:]
         rng.shuffle(order)
@@ -430,7 +434,7 @@ def standard_scenarios() -> List[Scenario]:
         Scenario("baseline: random review", **base),
         Scenario("baseline: recent-first review", baseline="recent", **base),
         Scenario("baseline: oldest-first cycle", baseline="cycle", **base),
-        Scenario("baseline: saves all review time for a 4-week cram", baseline="cram", **base),
+        Scenario("baseline: saves all modeled review effort for a 4-week cram", baseline="cram", **base),
         Scenario("baseline: half spread, half crammed", baseline="half-cram", **base),
         Scenario("announced exam: both push 30 topics/day for the last 4 weeks (other: random before)",
                  sweep_days=28, sweep_capacity=30, **base),
@@ -511,7 +515,7 @@ def main():
 
     sweep = retention_sweep(seeds) if not args.quick else []
     if sweep:
-        print("\n## Retention target (Yadora twin vs random-review twin at equal time)\n")
+        print("\n## Retention target (Yadora twin vs random-review twin at equal modeled review effort)\n")
         print("| target | Yadora final quiz | other twin | gain (points) | reviews/topic/year | reviews/day | "
               "quiz points per 100 reviews/topic |")
         print("|---|---|---|---|---|---|---|")

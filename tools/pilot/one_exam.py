@@ -3,9 +3,8 @@
 One exam, one year, a fixed daily time budget, a finite syllabus (docs/RESEARCH.md section 2.8).
 
 simulate.py, residency.py and experiments.py give every learner a fixed number of new topics a day and ask whether
-scheduling beats review without a schedule at equal time. This asks the question a student with ONE exam date asks
-(the owner, 2026-10-03: a residency exam in a year, 7 hours of study a day, about 2,000 topics by the end, new topics
-on some days and none on others): with a budget of B review-units a day, a syllabus of N topics and 365 days, how
+scheduling beats review without a schedule at equal modeled review effort. This simulation instead fixes the
+syllabus and the exam horizon. Given B modeled effort units per study day, N topics and 365 days, how
 should the day be split between new material and reviews, which retention target leaves the most on exam day, and
 what is spare time worth?
 
@@ -64,11 +63,12 @@ class Cfg:
     ahead: bool = True            # spare time goes to Review ahead
     cap_share: float = 1.0        # due reviews may take at most this share of the day BEFORE new topics (1.0 = reviews first)
     days: int = 365
+    same_day_updates: bool = True
 
 
 def run(cfg: Cfg, seed: int) -> dict:
     sched = ym.Fsrs6()
-    mem = sim.TrueMemory(ym.DEFAULT_WEIGHTS, cfg.k_true)
+    mem = sim.TrueMemory(ym.DEFAULT_WEIGHTS, cfg.k_true, cfg.same_day_updates)
     rng = random.Random(seed * 7919 + 1)
     topics: list = []
     evidence: list = []

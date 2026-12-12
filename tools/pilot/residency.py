@@ -1,12 +1,12 @@
 """
 The two-year residency exam, simulated: does following Yadora for two years leave the learner knowing more on
-exam day than the same learner studying the same hours without it, and how close to "everything" does it get?
+exam day than the same learner studying the same modeled review effort without it, and how close to "everything" does it get?
 
   python3 tools/pilot/residency.py --seeds 6  # ~30-40 minutes (4 seeds by default)
   python3 tools/pilot/residency.py --quick    # a smoke test (2 seeds, one year)
 
 The learner studies 4 new topics on 6 days a week for two years (about 2,500 topics: chapters, lectures,
-question-bank blocks) and sits the exam on the last day. Every twin gets the SAME review time as the Yadora
+question-bank blocks) and sits the exam on the last day. Every twin gets the same modeled review effort as the Yadora
 twin, day by day (a forgotten topic costs 1.5x a remembered one, as in simulate.py):
 
   random          reviews whatever it picks up
@@ -15,7 +15,7 @@ twin, day by day (a forgotten topic costs 1.5x a remembered one, as in simulate.
                   back to 1 after a lapse; spare time goes to the oldest topics
   plain FSRS-6    the same memory model with none of Yadora's product layer (no calibration, no first-study cap,
                   FSRS's own post-lapse interval, no interval ceiling, no daily limit): what another FSRS app
-                  schedules. Compared at EQUAL TIME along its own retention sweep.
+                  schedules. Compared at equal modeled review effort along its own retention sweep.
 
 Yadora strategies, all within the app's settled rules (the exam date feeds nothing):
 
@@ -51,8 +51,8 @@ PUSH_DAYS, PUSH_CAPACITY = 28, 60
 
 
 def run_ladder(sc: Scenario, classes, seed: int, daily_cost: Sequence[float]) -> Result:
-    """The fixed-ladder planner, given the Yadora twin's review time each day."""
-    mem = TrueMemory(sc.true_weights, sc.k_true)
+    """The fixed-ladder planner, given the Yadora twin's modeled review budget each day."""
+    mem = TrueMemory(sc.true_weights, sc.k_true, sc.same_day_updates)
     rng = random.Random(seed * 7919 + 3)
     topics: List[Topic] = []
     step: List[int] = []
@@ -92,7 +92,7 @@ def run_ladder(sc: Scenario, classes, seed: int, daily_cost: Sequence[float]) ->
 def run_plain_fsrs(sc: Scenario, classes, seed: int, retention: float) -> Result:
     """FSRS-6 with its published defaults and nothing else, every due topic every day."""
     sched = ym.Fsrs6(sc.sched_weights)
-    mem = TrueMemory(sc.true_weights, sc.k_true)
+    mem = TrueMemory(sc.true_weights, sc.k_true, sc.same_day_updates)
     rng = random.Random(seed * 7919 + 4)
     topics: List[Topic] = []
     reviews, cost, max_day = 0, 0.0, 0
@@ -122,8 +122,8 @@ def run_plain_fsrs(sc: Scenario, classes, seed: int, retention: float) -> Result
 
 
 def plain_fsrs_at_equal_time(sc: Scenario, classes, seed: int, budget_cost: float) -> Optional[Result]:
-    """Plain FSRS-6 interpolated along its own retention sweep to the Yadora twin's total review time. The sweep
-    widens once (0.80 or 0.97) when that time falls outside it; a time still outside returns None and the twin is
+    """Plain FSRS-6 interpolated along its own retention sweep to the Yadora twin’s total modeled effort. The sweep
+    widens once (0.80 or 0.97) when that cost falls outside it; a cost still outside returns None and the twin is
     left out for that seed. It used to extrapolate from the two end points, a number no run produced (an outside
     audit, 2026-09-28)."""
     runs = {x: run_plain_fsrs(sc, classes, seed, x) for x in (0.85, 0.88, 0.90, 0.92, 0.95)}
@@ -138,7 +138,7 @@ def plain_fsrs_at_equal_time(sc: Scenario, classes, seed: int, budget_cost: floa
             lo, hi = a, b
             break
     else:
-        print(f"(plain FSRS-6, seed {seed}: the Yadora twin's time {budget_cost:.0f} is outside its sweep, "
+        print(f"(plain FSRS-6, seed {seed}: the Yadora twin's modeled effort {budget_cost:.0f} is outside its sweep, "
               f"{pts[0][0]:.0f}-{pts[-1][0]:.0f}; left out)", file=sys.stderr)
         return None
     f = (budget_cost - lo[0]) / (hi[0] - lo[0]) if hi[0] != lo[0] else 0.0
@@ -197,7 +197,7 @@ def print_world(title: str, base: Scenario, rows, seeds: int):
     print(f"## {title}\n")
     print(f"{base.days} days, {base.new_per_study_day} new topics on {base.study_days_per_week} days a week, "
           f"daily limit {base.daily_limit}, k = {base.k_true}; {seeds} seeds; every twin gets the Yadora twin's "
-          f"review time.\n")
+          f"modeled review budget (success 1, lapse {base.fail_cost:g}).\n")
     for name, per_twin in rows:
         y = per_twin["Yadora"]
         print(f"**{name}**: {statistics.fmean(r.reviews for r in y) / base.days:.1f} reviews a day on average, "

@@ -1,10 +1,19 @@
 # Yadora — research basis, simulation results and what the pilot must answer
 
-Written 2026-09-24. The owner's standard is the identical-twins test: two students with the same ability,
+Written 2026-09-24. The research question uses the identical-twins test: two students with the same ability,
 the same classes and the same study hours. One uses Yadora, the other reviews without a schedule. A year
 later, on a quiz about everything they studied, the Yadora twin must remember more, and Yadora must cost
 nothing else. This document collects what is known, what the simulation of that exact test shows, what
 changed in the app because of it, and what only the pilot can settle.
+
+### How to read the simulations
+
+The study-hour comparison above is a research question. Synthetic results use modeled effort. The twin simulations
+and Android soak tests charge 1 unit per remembered review and 1.5 per forgotten review by default. The one-exam
+model also charges 3 units for an initial study unless configured otherwise. Policy sweeps in `experiments.py`
+match the number of reviews, giving every review unit cost. None of these units measures elapsed minutes.
+The owner-year fixture randomly assigns optional minute categories to exercise export and restore. Exclude it from
+participant workload estimates. The empirical analysis plan in `PILOT.md` reports missingness and 60+ lower bounds.
 
 The honest summary is in three parts:
 
@@ -43,19 +52,19 @@ Nothing here guarantees the twin result. Adherence, rating semantics, content qu
 
 ## 2. The twin test, simulated
 
-`tools/pilot/simulate.py` runs the owner's thought experiment directly. Both twins study the same 3 new
-topics on 6 days a week for a year (~940 topics), and each day they spend the same review time. The Yadora
+`tools/pilot/simulate.py` runs a paired synthetic comparison. Both twins study the same 3 new
+topics on 6 days a week for a year (~940 topics), and each day they spend the same modeled review effort. The Yadora
 twin reviews exactly what the app would schedule: the same FSRS-6 code path, first-study cap, relearn step,
 fuzz, priority order, daily limit and per-user calibration. The other twin reviews without a schedule.
 Both twins' true memory follows FSRS-6. A review that finds the topic forgotten costs 1.5× a successful
 one, since relearning is slower. A year later, both are quizzed on every topic they studied. 8 random
 seeds per row, mean ± sd, one year.
 
-Equal time means equal to within one review. The other twin starts a review while any of the day's time is
+Modeled effort matches to within one review. The other twin starts a review while any of the day's budget is
 left, and a forgotten topic costs more than a remembered one, so a day can end over budget; since
 2026-09-27 that overspend comes off the next day. Before, it was forgiven, and the other twin got 2.3–2.6%
-more time than the Yadora twin (found by an outside audit). The table was re-run after the fix; the gains
-moved by −0.3 to +0.5 points, mostly up, since the other twin lost its extra time.
+more effort units than the Yadora twin (found by an outside audit). The table was re-run after the fix; the gains
+moved by −0.3 to +0.5 points, mostly up, since the other twin lost its extra effort allowance.
 
 Re-run again on 2026-09-28, after the calibration stopped lengthening intervals (§2.7). The Yadora twin now
 reviews a little more (5.9 reviews per topic a year at 0.90, against 5.7) and knows more (95.3% against 95.0%).
@@ -65,7 +74,7 @@ or the learner forgets slower, Yadora's own knowledge rose 0.9–1.4 points.
 Re-run on 2026-09-29 with the new queue order (§2.4); the tables in §2–§2.3 are that run. The daily limit
 binds for long only in the heavy-load row, which gained 0.3 points. Elsewhere Yadora's own quiz moved by at most
 0.2, and the gains by −0.2 to +0.8: the order also decides which random draw each review receives, and every
-other twin's time follows the Yadora twin's.
+other twin's modeled effort follows the Yadora twin's.
 
 | scenario | Yadora twin | other twin | gain | Yadora wins | average over the year (Yadora / other) |
 |---|---|---|---|---|---|
@@ -81,7 +90,7 @@ other twin's time follows the Yadora twin's.
 | heavy load: 6 new topics a day, daily limit 30 | 94.3% | 85.9% | **+8.4** | 8/8 | 95.3% / 89.0% |
 
 Put as forgetting, the Yadora twin forgets 4.7% of the year's topics. The random-review twin forgets
-11.4% and the disciplined cycler 9.7%. That is **about half the forgetting for the same hours**.
+11.4% and the disciplined cycler 9.7%. That is **about half the forgetting for the same modeled review effort**.
 
 ### 2.1 The one way the other twin can win, and what closed it
 
@@ -91,7 +100,7 @@ score higher on that day: 98.2% vs 95.3%, or 96.8% when only half is saved. But 
 the crammer's knowledge averages **66.6%** over the year (84.3% for half), against Yadora's 95.6%. In
 clinical terms, the crammer knows it on exam day and not the rest of the year.
 
-The realistic version gives both twins the same daily hours all year and the same final push: 30 topics
+The realistic version gives both twins the same daily effort budget all year and the same final push: 30 topics
 a day for the last four weeks. The Yadora twin spends its push on the topics predicted weakest; the other
 twin reviews everything oldest-first. **Yadora wins again: 96.5% vs 91.8%, 8/8** (91.9% if the other
 twin reviewed at random before the push).
@@ -115,7 +124,7 @@ question scores (D6).
 
 ### 2.3 The retention target
 
-Same twins, the Yadora twin at different targets, the other twin given the same time each time:
+Same twins, the Yadora twin at different targets, the other twin given the same modeled effort at each target:
 
 | target | Yadora twin | other twin | gain | reviews per topic per year |
 |---|---|---|---|---|
@@ -126,7 +135,7 @@ Same twins, the Yadora twin at different targets, the other twin given the same 
 | 0.95 | 97.7% | 92.2% | +5.5 | 9.7 |
 | 0.97 | 98.6% | 94.6% | +4.0 | 14.3 |
 
-The advantage of scheduling at equal time is largest at 0.85–0.90 (a tie within noise). 0.90 stays the
+The advantage of scheduling at equal modeled review effort is largest at 0.85–0.90 (a tie within noise). 0.90 stays the
 default: it knows 2.5 points more than 0.85 for 1.3× the reviews. Higher targets buy absolute knowledge at a
 steep price: 0.95 gives +2.4 points for 1.6× the reviews, 0.97 gives +3.3 points for 2.4×. That matches the
 Settings guide.
@@ -137,10 +146,9 @@ Settings guide.
 compared on 16 paired seeds; every other result below is 6 seeds over a year (three years for the interval
 cap), except the difficulty-adaptive sweep, which used 4 seeds.
 
-A knob that changes the workload is judged **at equal time**: its retention target is swept, and
+A knob that changes the workload is judged **at equal review counts**: its retention target is swept, and
 knowledge is read at the review count the current policy spends at 0.90. A knob that doesn't is compared
-directly, with the daily limit genuinely binding. In `experiments.py`, "equal time" is an equal NUMBER of
-reviews: every review costs the same there, while a real review of a forgotten topic takes longer, so a
+directly, with the daily limit genuinely binding. In `experiments.py`, each review costs one unit. A review of a forgotten topic may take longer, so a
 knob that lapses more is flattered slightly (`simulate.py` and `residency.py` charge a lapse 1.5×). A count
 outside a policy's swept range is reported as such; until 2026-09-28 it was extrapolated from the two
 nearest points, which an outside audit rightly flagged.
@@ -231,7 +239,7 @@ Standard errors are 0.02–0.20. Neither proposal beats the current order anywhe
 only after the holiday, where the limit binds briefly. The 3-day-loss order is the worst: it favours topics that
 have only just come due, whose recall is falling fastest, and lets the oldest debt grow.
 
-**The other knobs, at equal time** (re-run with the 2026-09-24 queue order; the earlier run agreed within
+**The other knobs, at equal review counts** (re-run with the 2026-09-24 queue order; the earlier run agreed within
 0.2 points, except the over-confident row, which sat up to 0.5 points lower then; see the caution below). They
 were not re-run for the 2026-09-29 order: their world is the default load, where the limit never binds and the
 two orders are equal within noise (above).
@@ -269,7 +277,7 @@ harder items. Tested as target = base + slope × (D − 5.5) / 4.5:
 | −0.06 / −0.08 | smaller or negative | −2 to −4 | −3 to −5 |
 
 The results are the same across the default, fast, slow and overconfident learners. The best version buys
-about 0.3 points (≈6% less forgetting at equal time) by letting the hardest topics slip a little, and for a
+about 0.3 points (≈6% less forgetting at equal review counts) by letting the hardest topics slip a little, and for a
 medical student those are often the high-yield ones. That is a product trade-off rather than a free gain,
 so the target stays flat until the owner decides and the pilot's own data can weigh it. The reverse
 direction, higher targets for harder topics, is clearly worse (−0.9 points).
@@ -281,10 +289,10 @@ should choose.
 
 ### 2.5 Two years to a residency exam
 
-The owner's case, simulated directly (`tools/pilot/residency.py`, 6 seeds). A candidate studies 4 new topics
+Synthetic residency scenario (`tools/pilot/residency.py`, 6 seeds). A candidate studies 4 new topics
 (chapters, lectures, question blocks) on 6 days a week for two years, about 2,500 topics, and sits the exam on
-the last day. Every twin gets exactly the Yadora twin's review time, day by day. Re-run 2026-09-27 after the
-equal-time fix (§2): a comparison twin's overspend now comes off its next day. Yadora's own numbers do not depend
+the last day. Every twin gets exactly the Yadora twin's modeled review budget, day by day. Re-run 2026-09-27 after the
+budget correction (§2): a comparison twin's overspend now comes off its next day. Yadora's own numbers do not depend
 on that and are unchanged; the other twins moved by a few tenths of a point. Re-run again on 2026-09-28 after
 the calibration stopped lengthening intervals (§2.7): the Yadora twin now reviews 1–9% more (the slow forgetter
 most) and knows 0.0–0.6 points more on exam day at the default target. Re-run on 2026-09-29 with the new queue
@@ -301,7 +309,7 @@ the two years; the second is the share of topics at 90% or more; the third is th
 | reviews at random | 87.8% · 65% · 52.1% | 91.0% · 73% · 59.6% |
 | reviews oldest first (the disciplined student) | 89.5% · 69% · 55.8% | 91.0% · 73% · 58.5% |
 | fixed ladder: 1, 3, 7, 14, 30, 60, 120, 240, 365 days | 94.9% · 85% · 78.9% | 96.0% · 90% · 84.7% |
-| plain FSRS-6, no product layer, at equal time | 95.1% · 99.3% · 90.7% | (no such feature) |
+| plain FSRS-6, no product layer, at equal modeled review effort | 95.1% · 99.3% · 90.7% | (no such feature) |
 
 Yadora wins every seed against random and oldest-first review, in every world and every strategy tested: +3 to
 +9 points on exam day. The gap is smallest for a learner who forgets more slowly than the defaults assume (+3 to
@@ -329,12 +337,12 @@ the daily limit, and the weakest tenth drops from about 90% to 85–87% (to 81% 
 2026-09-29, which spent the overflow worse). The Settings copy used to recommend raising the target, and now says
 this instead.
 
-**Against a fixed ladder or a plain FSRS app**, at equal time the averages are close. At the playbook's settings
+**Against a fixed ladder or a plain FSRS app**, at equal modeled review effort the averages are close. At the playbook's settings
 (0.90, with or without the push) Yadora is ahead by 0.2–1.4 points against the ladder (3–6 seeds out of 6) and by
 0.3–0.5 against plain FSRS-6 (5–6 of 6). With the target raised to 0.95 the ladder draws level only for the slow
 forgetter (−0.1 points); elsewhere Yadora leads by 0.5–1.4. The bigger difference is the tail. The ladder leaves
 its weakest tenth at 72–83% on exam day, against Yadora's 90–92%. That is why "no topic left behind" is a claim only a model-based schedule can make. Plain
-FSRS-6 at equal time matches Yadora's tail; Yadora's lead over it is the per-user calibration (largest for learners
+FSRS-6 at equal modeled review effort matches Yadora's tail; Yadora's lead over it is the per-user calibration (largest for learners
 the defaults misjudge) and the final push, which a plain FSRS app has no feature for.
 
 **Checked on the real code.** `TwoYearSoakTest` runs the same case through the app itself:
@@ -361,12 +369,11 @@ the defaults misjudge) and the final push, which a plain FSRS app has no feature
 - A topic review is treated as one retrieval event, whatever the method. The pilot records the method so
   this can be checked.
 - The understanding repair clock and the Important flag are not simulated.
-- The equal-time assumption holds the other twin to Yadora's time. It does not model the Yadora twin
-  spending logging time: a minute or so per topic by estimate, which is real but small.
+- The modeled budget omits time spent logging. Its real cost is unknown.
 
 ### 2.7 Is anything left to improve? (2026-09-28)
 
-The owner asked whether anything in the mathematics could still buy more retention for fewer reviews. Three
+Can a change in the mathematics improve recall per modeled unit? Three
 things were checked: what the field has published since FSRS-6, how far Yadora is from the best any scheduler
 could do, and the two policy ideas not yet tested (`tools/pilot/experiments.py`, sections 6–8; 8 seeds a year
 unless stated).
@@ -388,13 +395,13 @@ in 13,238). Yadora adopted 6.3.2 on 2026-10-09 (POLICY YADORA-9): a review stamp
 
 **Headroom.** An ORACLE twin schedules from the learner's true memory (true stability, true curve, true speed
 of forgetting) under the same product rules and the same scheduling rule, one fixed target. No model can know
-more, so its advantage at equal time is what a better memory MODEL (FSRS-7, a personal weight set) could add
+more, so its advantage at equal review counts is what a better memory MODEL (FSRS-7, a personal weight set) could add
 under that rule, in these worlds. It is not a bound on every improvement: a different rule can add more (the
 stability-adaptive target below does, while the limit has room), and the simulated learners' true memory is
 itself FSRS-6-shaped, so a real learner whose memory the FSRS family describes poorly could leave more room than
 this shows. The pilot's calibration checks (D2–D5) are what would reveal that.
 
-| learner | Yadora: year-end quiz · year average · weakest tenth | oracle, same review time | what perfect knowledge adds |
+| learner | Yadora: year-end quiz · year average · weakest tenth | oracle, same review count | what perfect knowledge adds |
 |---|---|---|---|
 | a learner the defaults describe | 95.0% · 95.1% · 89.9% | 95.1% · 95.3% · 90.4% | +0.1 · +0.3 · +0.5 |
 | forgets 2× faster | 95.1% · 95.2% · 90.2% | 95.1% · 95.4% · 90.6% | +0.0 · +0.3 · +0.4 |
@@ -441,7 +448,7 @@ fails an exam; over-reviewing costs time. **This changed the app (2026-09-28, th
 by the topic's state. The difficulty version was tested in §2.4. A stability version was new: target =
 0.90 + slope × clamp(log₁₀(S / 20 d) / 1.5, −1, 1), so a young topic may drift a little lower before review (a
 review at lower recall buys more stability) and a mature one is held a little higher (a lapse there throws away
-months). At equal time, paired seed by seed against the flat target (points, mean ± standard error; 16 seeds for
+months). At equal review counts, paired seed by seed against the flat target (points, mean ± standard error; 16 seeds for
 the first world, 8 for the next four, 6 for three years). The first five rows were measured before the
 calibration change above; the heavy-load row was re-measured after it (2026-09-28, with the out-of-range guard:
 every seed inside its sweep). The change made the heavy-load cost larger (before it: −1.63 / −3.41 / −6.17):
@@ -484,9 +491,8 @@ records the method (D7) so Yadora's own data can confirm it.
 
 ### 2.8 One exam, a fixed daily budget (2026-10-03)
 
-The owner's year, as they described it: one residency exam in about a year, at least seven hours of study a day,
-about 2,000 topics by the end, new topics on some days and none on others. §2 to §2.7 give every learner a fixed
-number of new topics a day and ask whether scheduling beats no schedule at equal time. A student with one exam asks
+A synthetic one-year scenario sets a fixed exam date and a finite syllabus. §2 to §2.7 give every learner a fixed
+number of new topics a day and ask whether scheduling beats no schedule at equal modeled review effort. A student with one exam asks
 something else: with this much time a day and this syllabus, how should the day be split between new material and
 reviews, which target leaves the most on exam day, and what is a spare evening worth?
 
@@ -530,9 +536,8 @@ studied at least once, unless a share is given):
   best flat target by more than 0.1 point, and 0.90 then 0.97 cost about 3 points on the weakest tenth. That is about
   the retention TARGET only; it says nothing about phases of study (a QB pass, a base-book pass, rapid review), which
   the model does not contain.
-- **Feasibility is the real risk.** If a review of one chapter-sized topic takes 10–15 minutes, seven hours is about
-  28–42 units. Around 30 is the edge for 1,000 topics. For 1,600, 30 units covers the syllabus only with new material
-  protected (86.5% on exam day), and 45 units reaches 95–96%. For **2,000 topics**, the owner's own target (run
+- **Feasibility is the real risk.** Budget units have no fixed conversion to hours. Around 30 is the edge for 1,000 topics. For 1,600, 30 units covers the syllabus only with new material
+  protected (86.5% on exam day), and 45 units reaches 95–96%. For **2,000 topics**, the synthetic scenario (run
   2026-10-04, 3 seeds a cell; at most 10 new topics a day, so covering them takes about eight months anyway):
 
   | review units a day | reviews first: 0.85 / 0.90 / 0.95 | reviews at most 40% of the day until covered |
@@ -543,12 +548,9 @@ studied at least once, unless a share is given):
 
   Thirty units a day cannot cover 2,000 topics, 45 does only with new material protected, and 70 does with new
   material protected at any target, or reviews first at 0.85–0.90; at 0.95 with reviews first a fifth of the syllabus
-  is never studied (77.2%), so even with 70 units a higher target is not free. Seven hours is 70 units only if a review averages about six minutes (a skim, a block of questions, a
-  rapid-review page, not a reread of the chapter), and the model charges a first study only three reviews' time, less
-  than a first reading of a chapter takes, so a real budget is tighter still. Time per review is the number that
-  decides the year, and the app does not measure it (by the owner's choice). Only the logs can show which side of
-  the edge a learner is on, so the app records the day's load since 2026-10-03 (export v15, DAILY_SNAPSHOT;
-  `analyze.py` reports whether a backlog grows month after month).
+  is never studied (77.2%), so even with 70 units a higher target is not free. The assumed first-study cost is three units. Measured costs could be different.
+  To assess feasibility, analyse daily backlog alongside the distribution of opt-in estimates and their
+  missingness. See `DAILY_SNAPSHOT` and `studyMinutesCensored` in the research export.
 - **How many passes the default gives.** A topic studied now and reviewed on schedule until an exam 365 days later
   gets 9.3 passes at 0.90, the first study included (7.3 at 0.85, 11.1 at 0.93, 15.1 at 0.95), and is recalled at
   94.8% on exam day (0.95: 97.6%). A plan of "about ten passes per subject" is what the default already does for the

@@ -42,7 +42,7 @@ feature, and before removing one.
 | Exam date: "distribute reviews until my exam" | 8 (88) | The exam date is a countdown only (settled: it never compresses intervals). **Review ahead** covers the final weeks; the two-year simulation below shows it gets nearly everything to 90%+ on exam day. |
 | Links in notes not clickable (Notion); attachments | 16 (28) | **New:** web addresses in notes open when tapped. The source field already opens a link. No file attachments: a link to the PDF or the notes page does the job without copying files into the app. |
 | Widget | 8 (14) | A home-screen widget with today's count. |
-| A new "retention percentage" confused a long-time user | 1 | Yadora's retention target lives in Settings with a plain explanation, defaulting to 90%, the equal-time optimum. |
+| A new "retention percentage" confused a long-time user | 1 | Yadora's retention target lives in Settings with a plain explanation, defaulting to 90%, the target used in simulations. |
 | A retention setting that would not stick | 1 | Clamped and rounded on read; slider stops stored exactly (CLAUDE.md). |
 | "A single entry is repeating daily" | 1 | The repair clock backs off (YADORA-6) and a lapse relearns once. The soak test checks two years for loops. |
 | The app defaulted to Arabic | 1 | The language is chosen on first run. |
@@ -50,7 +50,7 @@ feature, and before removing one.
 
 ## Is Yadora's scheduling better?
 
-`tools/pilot/residency.py` gives every twin the same review time. It covers two years, about 2,500 topics and an
+`tools/pilot/residency.py` gives every twin the same modeled review effort. It covers two years, about 2,500 topics and an
 exam on the last day, for an average learner and for one who forgets 2x faster or slower. Two of the twins stand in
 for this app's scheduling:
 
@@ -59,7 +59,7 @@ for this app's scheduling:
 - **Plain FSRS-6** is the same memory model with none of Yadora's product layer. It stands in for the current
   version.
 
-**On the average**, all three are close: at equal time and the default target Yadora is ahead by 0.2–1.4 points
+**On the average**, all three are close: at equal modeled review effort and the default target Yadora is ahead by 0.2–1.4 points
 against the ladder and 0.3–0.5 against plain FSRS-6. **On the tail**, the ladder leaves the weakest tenth of topics at
 72–83% recall on exam day, against 90–92% for Yadora (re-run 2026-09-29, RESEARCH §2.5).
 

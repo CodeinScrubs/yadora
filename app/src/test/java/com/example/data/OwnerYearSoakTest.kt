@@ -25,10 +25,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /**
- * The owner's own year, run through the REAL app code: one exam a year away, about 2,000 topics, and study that is
- * anything but regular (the owner, 2026-10-03: "one day I add 10 new topics, another none or 2; one day I do every
- * review and add new ones, another I review nothing, or some reviews wait for the next days; and sometimes I review a
- * topic myself, even when the app has not asked for it").
+ * A generated one-year exam workload with irregular study, skipped reviews and optional same-day repeats.
+ * All logs, outcomes and estimates in this fixture come from deterministic simulation.
  *
  * [TwoYearSoakTest] runs a tidy learner: four new topics six days a week and every evening's plan done. This one runs
  * the irregular one, which is where a scheduler's edges are:
@@ -36,9 +34,9 @@ import java.time.ZoneId
  *   0 to 10 new topics, rated at once ("Save and rate now");
  * - in the evening, today's share at the default daily limit (each topic picked and rated on its own: Today has no
  *   sessions since 2026-10-09), a "Not today" now and then, and topics from below the share's line when the limit held
- *   reviews back and there is still energy. "Spread out" is gone from the app (the owner's decision, 2026-10-09), so a
+ *   reviews back and there is still energy. "Spread out" is gone from the app, so a
  *   backlog simply stays listed, most urgent first;
- * - every rating as the redesigned screen asks for it: understanding after Forgot too, and the learner's rough minutes
+ * - every rating as the redesigned screen asks for it: understanding after Forgot too, and random duration categories
  *   on about half the reviews;
  * - reviews the learner chooses: a topic not due, and now and then one already reviewed today (the same-day branch);
  * - the "Next up, weakest first" list on spare evenings, and as a final push in the last month;
@@ -49,7 +47,7 @@ import java.time.ZoneId
  * topic was already reviewed changes nothing in that true memory (a second look the same day is not a new, spaced
  * retrieval). Every day the plan must respect the limit; at the end the export must be free of self-check issues and
  * replay exactly in tools/pilot/analyze.py (app/build/owner-soak/export.json), a backup must restore to identical data,
- * a pure replay of every topic must reproduce its row, and the learner must beat a twin who spent the same review time
+ * a pure replay of every topic must reproduce its row, and the learner must beat a twin who spent the same modeled review effort
  * on random topics. It also prints what a year of this costs the phone: the plan, the export, the backup, the refit.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -73,7 +71,7 @@ class OwnerYearSoakTest {
     private enum class DayKind { OFF, LIGHT, NORMAL }
 
     /** The learner's actual memory: FSRS-6 at the published defaults (simulate.py's TrueMemory with k = 1). */
-    private class TrueMemory {
+    private class TrueMemory(private val updateOnRepeat: Boolean = false) {
         private val p = Fsrs6Parameters()
         var s = 0.0
         var d = 0.0
@@ -86,9 +84,9 @@ class OwnerYearSoakTest {
 
         fun r(onDay: Int): Double = Fsrs6.retrievability((onDay - lastDay).toDouble(), s, p)
 
-        /** A second look on the same day is not a spaced retrieval: the true memory keeps its state. */
+        /** The reference world ignores a same-day repeat. The paired world applies the FSRS-6 transition. */
         fun update(onDay: Int, grade: Grade) {
-            if (onDay == lastDay) return
+            if (!updateOnRepeat && onDay == lastDay) return
             val next = Fsrs6.nextState(MemoryState(s, d), (onDay - lastDay).toDouble(), grade, p)
             s = next.stability; d = next.difficulty; lastDay = onDay
         }
@@ -142,12 +140,13 @@ class OwnerYearSoakTest {
         MedScheduler.userRetention = 0.90
 
         val memory = HashMap<Long, TrueMemory>()
+        // Matched replay: keep the cards, original grades and dates fixed. The shadow model consumes no RNG.
+        val withRepeats = HashMap<Long, TrueMemory>()
         val randomTwin = HashMap<Long, TrueMemory>()
         val oldestTwin = HashMap<Long, TrueMemory>()
         var randomDebt = 0.0
         var oldestDebt = 0.0
-        // Review time spent, in the same units (a remembered review 1, a forgotten one 1.5): "equal time" is measured, not
-        // assumed (an outside audit, 2026-10-04, noted it was never checked here).
+        // Modeled cost only: one unit per remembered review and 1.5 for a lapse.
         var yadoraSpent = 0.0
         var randomSpent = 0.0
         var oldestSpent = 0.0
@@ -213,13 +212,14 @@ class OwnerYearSoakTest {
                     if (recalled) (if (u < 0.15) UnderstandingRating.Partial else UnderstandingRating.Clear)
                     else when { u < 0.15 -> UnderstandingRating.Confused; u < 0.50 -> UnderstandingRating.Partial; else -> UnderstandingRating.Clear }
                 }
-                // The learner's rough minutes, on about half the reviews (optional and often skipped).
+                // Random optional estimates for exercising the data path. Never treat these as observed durations.
                 val minutes = if (rnd.nextDouble() < 0.5) StudyMinutes.CHOICES[rnd.nextInt(StudyMinutes.CHOICES.size)] else StudyMinutes.NOT_GIVEN
                 repo.rateUnit(
                     unitId = unit.id, now = at, memoryRating = ratingOf(grade), understandingRating = understanding,
                     understandingAsked = true, sessionKind = sessionKind, reviewDurationMs = 120_000, studyMinutes = minutes,
                 )!!
                 mem.update(d, grade)
+                withRepeats.getValue(unit.id).update(d, grade)
                 if (sameDay) count("reviews.sameDay")
                 count("reviews.$sessionKind")
                 dayCost += if (recalled) 1.0 else 1.5
@@ -244,6 +244,7 @@ class OwnerYearSoakTest {
                 )
                 val grade = firstGrade(rnd)
                 memory[id] = TrueMemory().apply { seed(grade, d) }
+                withRepeats[id] = TrueMemory(updateOnRepeat = true).apply { seed(grade, d) }
                 randomTwin[id] = TrueMemory().apply { seed(grade, d) }
                 oldestTwin[id] = TrueMemory().apply { seed(grade, d) }
                 order += id
@@ -330,7 +331,7 @@ class OwnerYearSoakTest {
             maxBacklog = maxOf(maxBacklog, waiting)
             maxDayReviews = maxOf(maxDayReviews, dayReviews)
 
-            // The twins: the same review time today, one on random topics, one always on the topic untouched longest.
+            // The twins: the same modeled review effort today, one on random topics, one always on the topic untouched longest.
             // Returns the overspend carried into tomorrow and the time spent today.
             fun spend(twin: HashMap<Long, TrueMemory>, pool: List<Long>, budget0: Double, rng: kotlin.random.Random?): Pair<Double, Double> {
                 var budget = budget0
@@ -358,6 +359,10 @@ class OwnerYearSoakTest {
         fun knowledge(m: Map<Long, TrueMemory>) = order.map { m.getValue(it).r(last) }
         val yadora = knowledge(memory)
         val yadoraMean = yadora.average()
+        val repeatMean = knowledge(withRepeats).average()
+        assertEquals(memory.keys, withRepeats.keys)
+        assertTrue(repeatMean in 0.0..1.0)
+        println("OWNER YEAR paired same-day sensitivity, fixed history: off=$yadoraMean on=$repeatMean delta=${repeatMean - yadoraMean}")
         val weakestTenth = yadora.sorted().take(yadora.size / 10).average()
         val at90 = yadora.count { it >= 0.9 }.toDouble() / yadora.size
         val randomMean = knowledge(randomTwin).average()
@@ -386,12 +391,12 @@ class OwnerYearSoakTest {
         println("OWNER YEAR: backlog left at night on $backlogDays days (largest $maxBacklog); on exam day ${overdueAtExam.size} topics overdue, the oldest by $worstOverdueDays days")
         println("OWNER YEAR: plan ${planMs} ms, review-ahead queue ${aheadMs} ms, export ${exportMs} ms (${export.length() / 1024} KB), backup ${backupMs} ms (${backup.length() / 1024} KB), restore ${restoreMs} ms, refits ${refitMillis} ms")
 
-        // Equal time, measured: each twin spent what Yadora spent, to within its last day's overspend.
+        // Modeled cost check: each twin spent what Yadora spent, to within its last day's overspend.
         for ((name, spent) in listOf("random" to randomSpent, "oldest-first" to oldestSpent)) {
             assertTrue("the $name twin spent $spent against Yadora's $yadoraSpent", kotlin.math.abs(spent - yadoraSpent) <= 1.5)
         }
-        // The year's schedule beats the same time spent at random, on the real code.
-        assertTrue("Yadora on exam day ($yadoraMean) must beat random review at equal time ($randomMean) by 3+ points",
+        // The year's schedule beats the same modeled review effort at random, on the real code.
+        assertTrue("Yadora on exam day ($yadoraMean) must beat random review at equal modeled review effort ($randomMean) by 3+ points",
             yadoraMean > randomMean + 0.03)
         assertTrue("and the disciplined oldest-first twin ($oldestMean)", yadoraMean > oldestMean)
 

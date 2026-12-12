@@ -22,10 +22,9 @@ and a Yadora twin whose policy knobs can be changed one at a time:
      honest first ratings AND with over-confident ones (the judgment-of-learning illusion the cap exists for).
   4. MAXIMUM INTERVAL over three years: 365 days (Yadora), 180, or effectively none.
 
-Choices 2-4 change how many reviews are done, so they are judged at EQUAL TIME: for each policy the
+Choices 2-4 change how many reviews are done, so they are judged at equal review counts: for each policy the
 retention target is swept, and knowledge is read off its knowledge-vs-reviews curve at the review count
-the current policy uses at 0.90. A policy only "wins" if it knows more for the same hours. "Equal time" is
-an equal NUMBER OF REVIEWS: every review costs the same here, while a real review of a forgotten topic takes
+the current policy uses at 0.90. Comparisons match review count. Every review costs one unit here. A real review of a forgotten topic may take
 longer than one of a topic still known, so a policy that lapses more is flattered slightly. A count outside
 the swept range is reported as such, never extrapolated.
 
@@ -44,7 +43,7 @@ Added 2026-09-28, to answer "is there anything left to improve in the algorithm?
      current calibration with none, one that never lengthens past x1.25, and one three times slower to
      lengthen than to shorten: what each delivers in true recall, and what it costs an honest slow forgetter.
   8. STABILITY-ADAPTIVE target, a one-parameter version of cost-optimal scheduling (SSP-MMC): a target that
-     rises or falls with a topic's stability, judged at equal time, with the weakest tenth reported too.
+     rises or falls with a topic's stability, judged at equal review counts, with the weakest tenth reported too.
 """
 from __future__ import annotations
 
@@ -465,8 +464,8 @@ def main():
         print(f"Reference: Yadora at 0.90 = {pct(f0)} final, {pct(m0)} average, {n0:.0f} reviews.\n")
 
     if "relearn" in only:
-        print("## 2. Relearn step after Forgot (at equal time)\n")
-        print("| policy | final quiz at equal time | average at equal time |")
+        print("## 2. Relearn step after Forgot (at equal review counts)\n")
+        print("| policy | final quiz at equal review counts | average at equal review counts |")
         print("|---|---|---|")
         for name, rd in [("1 day (Yadora)", 1.0), ("2 days", 2.0), ("FSRS post-lapse interval", None)]:
             f, m, _ = at_equal_time(Policy(relearn_days=rd), base_world, seeds, n0)
@@ -474,12 +473,12 @@ def main():
         print()
 
     if "cap" in only:
-        print("## 3. First-study cap (at equal time)\n")
+        print("## 3. First-study cap (at equal review counts)\n")
         for wname, w in [("honest first ratings", base_world),
                          ("40% of first ratings one grade too high", replace(base_world, first_overconfident=0.4))]:
             fr, mr, nr, _ = mean_run(Policy(), w, seeds)
             print(f"**{wname}** (reference {nr:.0f} reviews)\n")
-            print("| cap | final quiz at equal time | average at equal time |")
+            print("| cap | final quiz at equal review counts | average at equal review counts |")
             print("|---|---|---|")
             for name, cap in [("5 days (Yadora)", 5.0), ("3 days", 3.0), ("7 days", 7.0), ("none", None)]:
                 f, m, _ = at_equal_time(Policy(first_cap=cap), w, seeds, nr)
@@ -487,11 +486,11 @@ def main():
             print()
 
     if "maxivl" in only:
-        print("## 4. Maximum interval over three years (at equal time)\n")
+        print("## 4. Maximum interval over three years (at equal review counts)\n")
         w3 = replace(base_world, days=3 * 365 if not args.quick else 540)
         f3, m3, n3, _ = mean_run(Policy(), w3, max(2, seeds // 2))
         print(f"(reference {n3:.0f} reviews)\n")
-        print("| maximum interval | final quiz at equal time | average at equal time |")
+        print("| maximum interval | final quiz at equal review counts | average at equal review counts |")
         print("|---|---|---|")
         for name, mx in [("365 days (Yadora)", 365.0), ("180 days", 180.0), ("none (36500)", 36500.0)]:
             f, m, _ = at_equal_time(Policy(max_interval=mx), w3, max(2, seeds // 2), n3)
@@ -500,11 +499,11 @@ def main():
 
 
     if "adaptive" in only:
-        print("## 5. Difficulty-adaptive retention target (at equal time)\n")
+        print("## 5. Difficulty-adaptive retention target (at equal review counts)\n")
         for wname, w in [("default learner", base_world), ("forgets 2x faster", replace(base_world, k_true=0.5))]:
             fr, mr, nr, _ = mean_run(Policy(), w, seeds)
             print(f"**{wname}** (reference {nr:.0f} reviews)\n")
-            print("| target | final quiz at equal time | average at equal time |")
+            print("| target | final quiz at equal review counts | average at equal review counts |")
             print("|---|---|---|")
             for name, slope in [("flat (Yadora)", 0.0), ("harder topics lower (-0.03)", -0.03), ("harder topics higher (+0.03)", 0.03)]:
                 f, m, _ = at_equal_time(Policy(diff_slope=slope), w, seeds, nr)
@@ -512,7 +511,7 @@ def main():
             print()
 
     if "headroom" in only:
-        print("## 6. Headroom: Yadora against an oracle that knows the learner's true memory (at equal time)\n")
+        print("## 6. Headroom: Yadora against an oracle that knows the learner's true memory (at equal review counts)\n")
         print("Same product rules and the same fixed-target rule for both. The gap is what perfect knowledge of the "
               "memory STATE adds under this rule; a different rule can add more (section 8).\n")
         worlds = [
@@ -523,7 +522,7 @@ def main():
             ("steeper forgetting curve (decay 0.30, defaults 0.15)", replace(base_world, true_weights=shifted(ym.DEFAULT_WEIGHTS, decay=0.30))),
             ("30% of lapses rated Hard", replace(base_world, optimistic_rate=0.3)),
         ]
-        print("| learner | Yadora: final / average / weakest tenth | oracle at equal time: final / average / weakest tenth | gap (points, final) | reviews |")
+        print("| learner | Yadora: final / average / weakest tenth | oracle at equal review counts: final / average / weakest tenth | gap (points, final) | reviews |")
         print("|---|---|---|---|---|")
         for wname, w in worlds:
             fy, my, ny, ty, _ = mean_full(Policy(), w, seeds)
@@ -571,7 +570,7 @@ def main():
         }
         keys = os.environ.get("YADORA_STAB_WORLD", "default").split(",")
         slopes = [float(x) for x in os.environ.get("YADORA_STAB_SLOPES", "0.02,0.03,0.05").split(",")]
-        print("## 8b. Stability-adaptive target, paired seeds (at equal time)\n")
+        print("## 8b. Stability-adaptive target, paired seeds (at equal review counts)\n")
         for key in keys:
             wname, w = worlds[key]
             print(f"**{wname}** ({seeds} paired seeds; points vs the flat target, mean ± standard error)\n")
@@ -584,11 +583,11 @@ def main():
             print(flush=True)
 
     if "stability" in only:
-        print("## 8. Stability-adaptive target (at equal time)\n")
+        print("## 8. Stability-adaptive target (at equal review counts)\n")
         for wname, w in [("a learner the defaults describe", base_world), ("forgets 2x faster", replace(base_world, k_true=0.5))]:
             fr, mr, nr, tr, _ = mean_full(Policy(), w, seeds)
             print(f"**{wname}** (reference {nr:.0f} reviews)\n")
-            print("| target | final quiz at equal time | average at equal time | weakest tenth at equal time |")
+            print("| target | final quiz at equal review counts | average at equal review counts | weakest tenth at equal review counts |")
             print("|---|---|---|---|")
             for name, slope in [("flat (Yadora)", 0.0), ("young topics lower, mature higher (+0.03)", 0.03),
                                 ("young topics higher, mature lower (-0.03)", -0.03)]:
