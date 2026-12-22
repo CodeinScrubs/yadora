@@ -1904,8 +1904,9 @@ These were decided deliberately. Re-suggesting them wastes a session:
     - the second half of a double tap landed on whatever the first half had brought there. On Done after a review that was
       "Undo last rating" (the bottom bar comes back and pushes the fading page up), so a review the screen had just called
       saved was taken back without a word; on Easy, Medium or Hard it answered the understanding question too; on the
-      language screen's Continue it could press Continue on the reminders step, shown only once. Seen on an emulator
-      running the exact 1.1 APK, with the database pulled before and after. `ui/components/OneTapPerStep` ignores a press
+      language screen's Continue it could press Continue on the reminders step, shown only once (a possibility: the two
+      do not overlap at 1080x2400). The first two were seen on emulators (Android 8 and 16) running the exact 1.1 APK,
+      with the database pulled before and after. `ui/components/OneTapPerStep` ignores a press
       within half a second of the last release, in the same spot, once the screen or the question has changed; a tap
       elsewhere, or on something unchanged, is untouched. A new multi-step screen wants it as well;
     - Back in the same moment as an answer ended the view model and rolled the review back without a word (Undo, "Not
@@ -1917,7 +1918,11 @@ These were decided deliberately. Re-suggesting them wastes a session:
     with the SDK debug key, emulator only), the seed restored, two first ratings, a review with minutes, a Forgot, a "Not
     today" and an automatic-backup folder; then 1.1.1 (5) installed over it. Every row of every table and both preference
     files identical, both reminders re-armed exact, the backup folder still writable; then both double taps, Undo (every
-    row back), a test reminder with Today's count, and the export replayed 130 of 130 logs across the two versions.
+    row back), a test reminder with Today's count, and the export replayed 130 of 130 logs across the two versions. On
+    Android 16 (1080x2400) the same: a full backup before and after the update differs by the APP_VERSION row alone,
+    both reminders exact (`exactAllowReason=permission`), the reminder with its 16 topic notifications, the Maestro tour.
+    LESSON: "Saved" on the screen is not proof. Pull the database (or export a backup) after each tap; that is what
+    showed the review disappearing. Not checked: the Samsung (real data), One UI, Doze and battery over real days.
 - Exact alarms: ONLY `SCHEDULE_EXACT_ALARM` is declared (user-grantable; inexact
   fallback + Reminder Health + permission-regrant receiver handle denial).
   `USE_EXACT_ALARM` was removed 2026-07 per Play policy (declare one, not both).
