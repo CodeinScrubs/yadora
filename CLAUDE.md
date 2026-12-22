@@ -211,7 +211,8 @@ real phone before every release.
 **Maestro** (https://maestro.dev, the owner's request, 2026-10-10) drives the UI by what is on screen instead of
 coordinates. The CLI (2.11.0) lives in `F:\tools\maestro`, not on PATH (C: is nearly full), and runs on Android Studio's
 JBR; `.mcp.json` registers its MCP server for this project (`cmd /c F:\tools\maestro\bin\maestro.bat mcp`, with
-analytics and the update check off), which a new session asks to approve once. `tools/device/maestro/smoke.yaml` opens
+analytics and the update check off), which a new session asks to approve once. The file is local to this machine and
+ignored by git since 2026-12-12 (the repository is public); if it is missing, `git show 611e97d:.mcp.json > .mcp.json`. `tools/device/maestro/smoke.yaml` opens
 every main screen and comes back, in any of the three languages, without touching the data:
 `maestro --device <serial> test tools/device/maestro/smoke.yaml` (set `JAVA_HOME` to the JBR first). Always name the
 device: emulator-5556 is the owner's MedOS emulator, and Maestro lists it too. Checked on the Samsung: the flow from the
@@ -344,7 +345,11 @@ These were decided deliberately. Re-suggesting them wastes a session:
   rate now" (new topics studied today or earlier) opens that first rating straight away, so the anchor
   does not drift to whenever the learner next opens Today. Since 2026-10-09 the rating can say it happened on an earlier
   day ("Studied: yesterday"; `domain/model/ReviewDay`): the anchor is then that day at the current hour, kept after any
-  earlier review and never after now, and `loggedAt` records when it was saved.
+  earlier review and never after now, and `loggedAt` records when it was saved. The day it STARTS on is today, except when
+  the learner dated the study before the day the topic was added (`ReviewDay.defaultFirstStudyDate`). From 2026-12-12 to
+  2026-12-22 (PR #46) it started on the study date whenever that was past, so a topic added on Monday and rated on
+  Thursday was scheduled from Monday, against the rule above and the Add screen's own words, and pilot rule D9 (first
+  ratings on the study day) could only pass. `ReviewDayTest`, `RatingScreenRedesignTest`.
 - **Day-granularity due model** (date-only). Not a bug; intervals are whole days.
   Due dates are `reviewedAt + intervalDays * 86_400_000` — ELAPSED milliseconds, not calendar
   addition. That is required: forgetting is physical, so FSRS must be fed true elapsed time, and a
@@ -644,7 +649,11 @@ These were decided deliberately. Re-suggesting them wastes a session:
   correction fails closed; the calibration and the Progress card pool evidence within one set and read
   its predictions on that set's own curve. The in-memory active set changes only in
   `refreshMemoryModel` — session start, the Important toggle, a correction, a merge, a restore — never
-  from the worker, so a session never previews with one set and commits with another. Retired sets are
+  from the worker, so a session never previews with one set and commits with another. Since 2026-12-12 the active set,
+  the registry and the calibration scale are one immutable `MedScheduler.MemoryModelSnapshot`, published in one write at
+  the end of `refreshMemoryModel`'s transaction (`recalibrate = true` computes the scale for the set being published), and
+  a rating commits only on the snapshot its preview showed: a set or a library replaced since asks the learner to look
+  at the new date and save again (docs/INTEGRITY.md, "Model ownership"). Retired sets are
   never deleted: replay needs them. `useDefaultMemoryModel` (the Settings switch) retires the active set.
   Why: per-user fitting cuts calibration error by about 30% against the defaults on the public
   benchmark, and the one-number calibration cannot change the curve's shape, what a first study is
@@ -959,8 +968,14 @@ These were decided deliberately. Re-suggesting them wastes a session:
   backup at once. That is past a phone's heap exactly when the data matters most. Now records are written
   one at a time, and read one at a time straight into entities: ~15 MB to write, ~9 MB to restore. The
   output is compact JSON with the same fields. Every older build's backup still restores: pretty-printed,
-  whole doubles as integers, with or without a byte-order mark (`BackupStreamingTest` pins it). Restore
-  validates the WHOLE file before it writes the safety copy or touches the database. A `backupVersion` that is present
+  whole doubles as integers, with or without a byte-order mark (`BackupStreamingTest` pins it). Since 2026-12-22 a
+  restore first writes the current library aside, then reads and validates the WHOLE file, and only then does that copy
+  become the safety copy and the database get replaced (docs/INTEGRITY.md), so the two libraries are never in memory
+  together. READING is limited by a share of the memory Android gives the app (`BackupInput.heapBudget`), WRITING never:
+  a fixed limit shared by both (2026-12-12 to 12-22) would have stopped every backup and restore at about 40,000 reviews.
+  Measured on an Android 8.0 emulator (`RestoreMemoryTest`, emulator only): 56,000 reviews restore with 128 MB of app
+  memory (112 MB really held) and 115,000 with 256 MB; 64,000 at 128 MB are refused with the library unchanged. One topic's texts together stop at 1.5 MB (`MAX_RECORD_TEXT_BYTES`; past 2 MB Android cannot read the row
+  back), on the Add screen too. A `backupVersion` that is present
   must be a whole number (text such as "10" used to read as version 1 and slip past the newer-version refusal); a file
   without one still reads as version 1. Settings runs the
   write and the restore NonCancellable, so leaving the screen can never leave a truncated backup the
@@ -1049,7 +1064,9 @@ These were decided deliberately. Re-suggesting them wastes a session:
   - **How it works:** once a day `AutoBackupWorker` writes a full streamed backup into a folder the learner
     picked (`OpenDocumentTree`, persisted permission). A folder a sync app mirrors survives losing the phone.
   - **Files:** never overwritten; each run writes a new dated file (`yadora_backup_YYYY-MM-DD_HHmmss.json`; older
-    minute-only names and a provider's clash copy "… (1).json" are recognised too). A failed write deletes its own file.
+    minute-only names and a provider's clash copy "… (1).json" are recognised too; since 2026-12-12 the name also carries
+    a random id of this installation, and pruning touches only its own files, so two phones that share a synced folder
+    never rotate each other's backups out. The files of older builds are therefore kept for good). A failed write deletes its own file.
     Since 2026-10-03 a backup is written under a staged name (`yadora_partial_…`) and renamed once complete, so a write
     the system kills half-way leaves a file nobody takes for a backup, not a truncated `yadora_backup_…` that the pruning
     would keep as the day's newest in place of a good one. A staged file older than an hour is a killed write and is
@@ -1672,8 +1689,9 @@ These were decided deliberately. Re-suggesting them wastes a session:
     Ratings are the owner's own judgements (the redesign entry below), not an objective recall test or an exam outcome.
   - **Still kept:** a planner layer or a shadow queue (pilot data first); the 64-step fit window (rarely reached).
   - **Citations:** Eglington & Pavlik 2020 (npj Science of Learning) is real; Price et al. is real (Academic Medicine
-    2025;100(1):94–102), and the 26,258 figure is the randomized baseline cohort; 16,751 is the subset completing the quarter-10 transfer assessment. Nothing
-    in the app depends on either.
+    2025;100(1):94–102), and its abstract gives 26,258 randomized. The 16,751 is from a companion paper on confidence (Wang et al., J Contin
+    Educ Health Prof 2026;46(1):16–22): those who completed baseline, quarter 6 and quarter 10. Nothing in the app
+    depends on either.
 - **Thirteen PRs from Codex, 2026-10-07 to 10-09 (#23–#35), merged 2026-10-09** (another agent, on branches under the
   owner's account). Every claim was checked against the code, the numbers recomputed and the citations looked up before
   the owner approved the merge; all held. No schema change.
@@ -1834,6 +1852,41 @@ These were decided deliberately. Re-suggesting them wastes a session:
     time-zone database.
   - **Left as they are:** a merge's earliest date taken as a deferral when the earlier model date was a deferred
     copy's (documented merge rule); the Persian percent sign before the number (the app's convention in four places).
+- **A second AI's December changes, reviewed 2026-12-22** (PRs #46, #52, #53, #58, #59, #60 and nine direct commits, 2026-12-01
+  to 12-12; the owner asked for every change to be checked). Read in full, the claims checked against the code and the
+  sources, the synthetic tables re-run, the restore measured on an emulator; the backup and first-rating fixes have tests.
+  - **Good, kept:** one immutable memory-model snapshot, and a rating that commits only on the snapshot its preview showed;
+    every topic history read in saved order (the DAO too); strict integers, duplicate keys and nesting refused on restore;
+    the safety copy replaced atomically; backups named by installation, so phones sharing a folder do not rotate each
+    other's away; 60+ minutes exported as a lower bound (export v17, `studyMinutesCensored`); `analyze.py
+    --require-complete-replay` in CI; the "reported recall" labels and the consent and privacy text; the relabelling of
+    simulated "equal time" as equal modeled effort; docs/SENSITIVITY.md, whose tables reproduce exactly (seed 20261212).
+  - **Regressions, fixed:**
+    - the restore limits stopped automatic backups, the safety copy and every restore from about 40,000 reviews on, and at
+      once for a library with one note over 131,072 characters (the entry "Backup, restore and the research export
+      STREAM"; docs/INTEGRITY.md);
+    - a v10 backup of a library holding a topic merged before 2026-09-27 was refused whole: such a topic counts its
+      copies' first studies, and the new check compared the count with the graded rows only (`BackupRoundTripTest`);
+    - the first rating started on the study date instead of now (the entry "First rating happens on the REVIEW screen");
+    - restoring a v10 file made before this phone's first research export dropped the phone's research id, which would have
+      counted one pilot participant as two;
+    - PR #52 credited 16,751 participants to Price et al.; the figure is from a companion paper (the eleventh report's
+      entry, "Citations").
+  - **Found on the way, fixed:** a save that failed on the Add or Edit screen only woke the button up again (it says so
+    now); and backups and research exports were written almost a character at a time, which made a 10,000-review restore
+    take 53 s on an Android 8 emulator, 9 s with one buffered writer (`JsonStreams.writer`; one run each). A malformed file
+    says "invalid backup" again instead of "too large". The three understanding answers (and Easy, Medium, Hard) broke their
+    words in half on a narrow phone ("Conf-used"; `SmallScreenReviewTest`).
+  - **On an emulator** (Android 8.0, 320 dp wide, a temporary AVD): the seed restored through Settings (14 topics today, 2
+    first ratings and 12 reviews), and a topic added three days earlier opened its first rating on "Studied: today". A new
+    PC note: C: was full, which failed 249 tests with `UnsatisfiedLinkError`; pointing the test workers' `java.io.tmpdir`
+    and `TMP`/`TEMP` at F: fixed it.
+  - **Read with care:** SENSITIVITY.md's "null ever passed 16%" for the adoption gate comes from a world where every topic
+    has a persistent effect. In fits on simulated learners the reviews of one topic barely moved together (design effect
+    0.97, `Fsrs6OptimizerGateTest`) and the defaults' learner was adopted 0 times in 40. Neither is a measurement of real
+    learners, and the gate stays.
+  - **The owner's call:** an old research export (`plans/yadora_analytics.json`), a device serial and local paths left the
+    tree but stay in the PUBLIC history (issue #49, docs/REPOSITORY_PRIVACY.md). Rewriting history needs the owner's yes.
 - Exact alarms: ONLY `SCHEDULE_EXACT_ALARM` is declared (user-grantable; inexact
   fallback + Reminder Health + permission-regrant receiver handle denial).
   `USE_EXACT_ALARM` was removed 2026-07 per Play policy (declare one, not both).

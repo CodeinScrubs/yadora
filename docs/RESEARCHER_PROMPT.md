@@ -7,9 +7,9 @@ are scientific and do not authorize changes to the production scheduler.*
 
 ## Changes and implementation references
 
-Compared with the October brief, the first rating now defaults to the topic’s recorded study day, capped at today.
-The learner can select another allowed day. Recall ratings default to today. The difficulty choices for an initial
-study are Easy, Medium and Hard. Subsequent recall includes Forgot, which also asks about understanding.
+The first rating counts from the moment it is given, unless the learner dated the study to a day before the topic was
+added; then that day is the default. The learner can select another allowed day. Recall ratings default to today. The
+difficulty choices for an initial study are Easy, Medium and Hard. Subsequent recall includes Forgot, which also asks about understanding.
 See `ReviewSessionScreen.kt`, `ReviewDay.kt` and `MedReviewRepository.rateUnit`. A response describes perceived
 recall. An optional question score is self-entered and is not an independent assessment.
 

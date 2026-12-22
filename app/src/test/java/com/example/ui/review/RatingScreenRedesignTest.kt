@@ -39,8 +39,41 @@ class RatingScreenRedesignTest {
         compose.waitUntil(timeoutMillis = 10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    /** The owner's rule, and what the Add screen promises: the schedule counts from the rating, not from the adding. */
     @Test
-    fun `a first rating opened later defaults to the recorded study date`() {
+    fun `a topic added days ago and rated now counts as studied now`() {
+        val app = ApplicationProvider.getApplicationContext<MedReviewApplication>()
+        val added = System.currentTimeMillis() - 4 * 86_400_000L
+        val id = runBlocking {
+            app.repository.insertUnit(
+                StudyUnitEntity(
+                    title = "Added on Monday, studied on Thursday", studyType = "Topic", stability = 1.0, difficulty = 5.0,
+                    retrievability = 1.0, state = "New", createdAt = added, studiedAt = added,
+                    nextReviewAt = added, modelDueAt = added, memoryModel = "FSRS-6",
+                )
+            )
+        }
+        compose.setContent {
+            MyApplicationTheme(languageCode = "en") {
+                CompositionLocalProvider(LocalStrings provides EnglishStrings) {
+                    ReviewSessionScreen(repository = app.repository, unitId = id, onNavigateToEdit = {}, onFinish = {})
+                }
+            }
+        }
+        waitForText("How difficult was this topic?")
+        compose.onNodeWithText("Medium").performClick()
+        waitForText("Studied: today")
+        val before = System.currentTimeMillis()
+        compose.onNode(hasText(EnglishStrings.urClear, substring = true)).performScrollTo().performClick()
+        waitForText("Saved")
+        val log = runBlocking { app.database.reviewLogDao().getLogsForUnitOnce(id).single() }
+        assertTrue("saved for now", log.reviewedAt >= before)
+        val row = runBlocking { app.repository.getUnitById(id)!! }
+        assertTrue("so it is not due again at once", row.nextReviewAt > System.currentTimeMillis())
+    }
+
+    @Test
+    fun `a first rating of a topic back-dated by the learner starts from that day`() {
         val app = ApplicationProvider.getApplicationContext<MedReviewApplication>()
         val now = System.currentTimeMillis()
         val day = 86_400_000L
@@ -67,7 +100,7 @@ class RatingScreenRedesignTest {
         compose.onNodeWithText("Medium").performClick()
         waitForText(EnglishStrings.understandingNowQuestion)
 
-        val expectedDay = ReviewDay.defaultFirstStudyDate(studiedAt, System.currentTimeMillis(), zone)
+        val expectedDay = ReviewDay.day(studiedAt, zone)
         val expectedMillis = expectedDay.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
         val expectedLabel = com.example.ui.i18n.AppDate.weekdayDate(false, expectedMillis, false)
         waitForText("Studied: $expectedLabel")

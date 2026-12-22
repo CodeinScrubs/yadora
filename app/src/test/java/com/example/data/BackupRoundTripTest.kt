@@ -124,7 +124,9 @@ class BackupRoundTripTest {
             BackupManager.restoreFromJson(context, backup)
             assertFalse(prefs.contains("desired_retention"))
             assertFalse(prefs.contains("exam_date"))
-            assertFalse(prefs.contains(ResearchId.PREF_KEY))
+            // Not a setting with a default: a backup from before the first export has none, and dropping this phone's
+            // would count one pilot participant as two.
+            assertEquals("YD-2345-6789", prefs.getString(ResearchId.PREF_KEY, null))
             assertEquals("Source exam", prefs.getString("exam_name", null))
             assertTrue(prefs.getBoolean("device_only_test_key", false))
             assertEquals(0.90, com.example.domain.srs.MedScheduler.userRetention, 0.000001)
@@ -380,30 +382,37 @@ class BackupRoundTripTest {
     }
 
     @Test
-    fun `a backup too large to restore cannot supersede an earlier recovery copy`() = runBlocking {
+    fun `the learner's own library is always backed up, and long notes come back`() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<MedReviewApplication>()
         val (id, good) = oneTopicLibrary(app)
         val dao = app.database.studyUnitDao()
         val row = dao.getUnitById(id)!!
-        val limit = 128 * 1024
-        dao.updateUnit(row.copy(notes = "x".repeat(limit)))
-        val boundary = BackupManager.buildBackupJson(app)
-        assertEquals(1, BackupManager.restoreFromJson(app, boundary))
+        // A pasted chapter: past the 131,072 characters a build of 2026-12-12 allowed, which stopped every automatic
+        // backup and every restore from the moment one topic held it.
+        val chapter = "فصل ۱: نارسایی قلب. ".repeat(20_000)
+        dao.updateUnit(row.copy(notes = chapter))
+        val out = java.io.ByteArrayOutputStream()
+        assertTrue("this phone can restore it", BackupManager.writeBackup(app, out))
+        dao.updateUnit(row)
+        assertEquals(1, BackupManager.restoreFromJson(app, out.toString("UTF-8")))
+        assertEquals(chapter, dao.getUnitById(id)!!.notes)
 
-        val oversized = row.copy(notes = "x".repeat(limit + 1))
-        dao.updateUnit(oversized)
-        val error = runCatching { BackupManager.buildBackupJson(app) }.exceptionOrNull()
-        assertTrue("writer must enforce the same limit as restore", error is BackupInput.Limit)
+        // A record the database could not hand back is refused on the way IN. The way out still writes everything.
+        val huge = row.copy(notes = "x".repeat(BackupInput.MAX_RECORD_TEXT_BYTES + 1))
+        dao.updateUnit(huge)
         val archive = java.io.ByteArrayOutputStream()
-        assertFalse("archive only", BackupManager.writeManualBackup(app, archive))
+        assertFalse("and says this phone cannot restore it", BackupManager.writeBackup(app, archive))
         val saved = org.json.JSONObject(archive.toString("UTF-8")).getJSONArray("studyUnits").getJSONObject(0)
-        assertEquals(oversized.notes, saved.getString("notes"))
+        assertEquals(huge.notes, saved.getString("notes"))
         val recovery = app.filesDir.resolve("last_before_restore_backup.json")
-        recovery.writeText(good)
-        assertTrue(runCatching { BackupManager.restoreFromJson(app, good) }.isFailure)
-        assertEquals(good, recovery.readText())
+        recovery.writeText("previous safety copy")
+        assertTrue(runCatching { BackupManager.restoreFromJson(app, archive.toString("UTF-8")) }.exceptionOrNull() is BackupInput.Limit)
+        assertEquals("a refused file costs no safety copy", "previous safety copy", recovery.readText())
         assertFalse(app.filesDir.resolve("last_before_restore_backup.json.tmp").exists())
-        assertEquals(oversized, dao.getUnitById(id))
+        assertEquals(huge, dao.getUnitById(id))
+        // An oversized library does not trap the learner either: a good file still restores over it, and it is kept.
+        assertEquals(1, BackupManager.restoreFromJson(app, good))
+        assertTrue(recovery.readText().length > BackupInput.MAX_RECORD_TEXT_BYTES)
     }
 
     @Test
@@ -453,16 +462,14 @@ class BackupRoundTripTest {
             original + "{}",
             original.replaceFirst("{", "{\"studyUnits\":[],"),
             original.replaceFirst("{", "{\"unknown\":" + "[".repeat(14) + "]".repeat(14) + ","),
-            original.replaceFirst("{", "{\"unknown\":\"" + "x".repeat(800_000) + "\","),
+            original.replaceFirst("{", "{\"unknown\":\"" + "x".repeat(6 * BackupInput.MAX_RECORD_TEXT_BYTES + 2) + "\","),
             mutate { put("settings", org.json.JSONObject().put("theme", org.json.JSONArray())) },
-            mutate { getJSONArray("studyUnits").getJSONObject(0).put("notes", "x".repeat(131_073)) },
+            mutate { getJSONArray("studyUnits").getJSONObject(0).put("notes", "x".repeat(BackupInput.MAX_RECORD_TEXT_BYTES + 1)) },
             mutate { getJSONArray("studyUnits").getJSONObject(0).put("title", org.json.JSONObject()) },
             mutate { getJSONArray("reviewLogs").getJSONObject(0).put("studyUnitId", id + 500) },
             mutate { getJSONArray("reviewLogs").apply { put(getJSONObject(0)) } },
             mutate { put("eventLogs", org.json.JSONArray("""[{"id":1},{"id":1}]""")) },
             """{"studyUnits":[],"settings":{"theme":"a","theme":"b"}}""",
-            """{"studyUnits":[],"subjects":[""" +
-                (1..4097).joinToString(",") { """{"id":$it,"name":"s"}""" } + "]}",
         ) + (1..12).map { original.take(original.length * it / 13) }
         invalid.forEachIndexed { i, json ->
             val error = runCatching { BackupManager.restoreFromJson(app, json) }.exceptionOrNull()
@@ -490,20 +497,20 @@ class BackupRoundTripTest {
     }
 
     @Test
-    fun `a later first-study exposure cannot replace a missing grade`() = runBlocking {
+    fun `a topic merged by a build before 2026-09-27 does not make its backup unrestorable`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val (_, original) = oneTopicLibrary(context)
         val file = org.json.JSONObject(original)
         val topic = file.getJSONArray("studyUnits").getJSONObject(0)
         val logs = file.getJSONArray("reviewLogs")
         val first = logs.getJSONObject(0).put("logType", "FIRST_STUDY")
-        val second = org.json.JSONObject(first.toString()).put("id", first.getLong("id") + 1)
-        // Reverse the serialized order. The lowest saved id is still the first history entry.
-        logs.put(0, second).put(first)
+        // Two copies, each rated once, merged: both first studies belong to the survivor, which counted 1 + 1.
+        logs.put(org.json.JSONObject(first.toString()).put("id", first.getLong("id") + 1))
         topic.put("reviewCount", 2)
-        assertTrue(runCatching { BackupManager.restoreFromJson(context, file.toString()) }.isFailure)
-        topic.put("reviewCount", 1)
         assertEquals(1, BackupManager.restoreFromJson(context, file.toString()))
+        // One more review than the file holds rows for is still a history with something missing.
+        topic.put("reviewCount", 3)
+        assertTrue(runCatching { BackupManager.restoreFromJson(context, file.toString()) }.isFailure)
     }
 
     /**

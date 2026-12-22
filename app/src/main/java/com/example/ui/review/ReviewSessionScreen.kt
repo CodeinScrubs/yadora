@@ -841,10 +841,11 @@ fun ReviewSessionScreen(
         ?.takeIf { MedScheduler.effectiveReviewNumber(it.reviewCount) == 0 }
         ?.let {
             com.example.domain.model.ReviewDay.defaultFirstStudyDate(
-                it.studiedAt, System.currentTimeMillis(), java.time.ZoneId.systemDefault(),
-            ).toEpochDay()
+                it.studiedAt, it.createdAt, System.currentTimeMillis(), java.time.ZoneId.systemDefault(),
+            )?.toEpochDay()
         }
-    // A first rating records the original study date even when the learner opens Today later.
+    // A first rating counts from now, unless the learner back-dated the topic's study date (ReviewDay). "Today" stays
+    // null, never today's date: a screen left open past midnight would save the study for yesterday.
     // Include studiedAt in the saveable key so returning from Edit with a changed study date refreshes the default.
     var reviewedOnEpochDay by rememberSaveable(currentTopicKey, currentUnitState?.studiedAt) {
         mutableStateOf<Long?>(initialFirstStudyDay)
@@ -1329,7 +1330,8 @@ fun ReviewSessionScreen(
                                         contentColor = tone.onContainer,
                                     ),
                                     modifier = Modifier.weight(1f).padding(4.dp).heightIn(min = 56.dp),
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = answerPadding,
                                 ) {
                                     // The first check-in this answer leads to (with Clear understanding): the learner sees
                                     // what each answer means for the schedule before choosing it.
@@ -1499,7 +1501,8 @@ fun ReviewSessionScreen(
                                     },
                                     enabled = !viewModel.isProcessing,
                                     modifier = Modifier.weight(1f).padding(4.dp).heightIn(min = 56.dp),
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = answerPadding,
                                 ) {
                                     Text(
                                         "${
@@ -1523,6 +1526,9 @@ fun ReviewSessionScreen(
     }
 }
 
+
+/** Three answers share a row: a button's usual 24 dp at each side broke their words in half on a narrow phone. */
+private val answerPadding = PaddingValues(8.dp)
 
 /**
  * The topic card above the rating controls, sharing the space below the header.

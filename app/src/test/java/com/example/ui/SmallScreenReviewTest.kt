@@ -9,12 +9,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
 import com.example.MedReviewApplication
 import com.example.data.local.entity.StudyUnitEntity
 import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.EnglishStrings
+import com.example.ui.i18n.GermanStrings
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.i18n.PersianStrings
 import com.example.ui.review.ReviewSessionScreen
@@ -109,4 +111,30 @@ class SmallScreenReviewTest {
     @Test fun `in English the topic and every control fit a small phone`() = check(EnglishStrings, "Questions", "en")
 
     @Test fun `in Persian the topic and every control fit a small phone`() = check(PersianStrings, "تست و سؤال", "fa")
+
+    /**
+     * Three buttons share a row, and with a button's usual side padding their words broke in half ("Conf-used",
+     * "Parti-al"; seen on a 320 dp emulator, 2026-12-22). Each answer keeps one line, with its interval under it.
+     */
+    private fun understandingLabelsStayWhole(strings: AppStrings) {
+        screen(strings)
+        waitForText(strings.ratingGood)
+        compose.onNodeWithText(strings.ratingGood).performScrollTo().performClick()
+        waitForText(strings.understandingNowQuestion)
+        listOf(strings.urConfused, strings.urPartial, strings.urClear).forEach { label ->
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            compose.onNode(androidx.compose.ui.test.hasText(label + "\n", substring = true), useUnmergedTree = true)
+                .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            org.junit.Assert.assertEquals("$label on one line, its interval on the next", 2, layouts.single().lineCount)
+        }
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi", sdk = [36])
+    fun `the understanding answers are not broken in half in English`() = understandingLabelsStayWhole(EnglishStrings)
+
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi", sdk = [36])
+    fun `the understanding answers are not broken in half in German`() = understandingLabelsStayWhole(GermanStrings)
+
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi", sdk = [36])
+    fun `the understanding answers are not broken in half in Persian`() = understandingLabelsStayWhole(PersianStrings)
 }

@@ -471,10 +471,39 @@ fun AddUnitScreen(
     val useJalali = com.example.ui.i18n.LocalUseJalali.current
     val fmtDate: (Long) -> String = { m -> com.example.ui.i18n.AppDate.date(useJalali, m, strings.languageCode == "fa") }
 
+    // The form stays as it is, so nothing typed is lost; a button that only woke up again said nothing about it.
+    fun saveFailed() {
+        saving = false
+        android.widget.Toast.makeText(
+            reminderContext,
+            when (strings.languageCode) {
+                "fa" -> "ذخیره نشد. دوباره امتحان کن."
+                "de" -> "Nicht gespeichert. Versuche es noch einmal."
+                else -> "Couldn't save. Please try again."
+            },
+            android.widget.Toast.LENGTH_LONG,
+        ).show()
+    }
+
     // One save path for every button: the top bar's Save, "Save and rate now" for a new topic, and "Save and review
     // now" for an existing one. Saving first means a review never leaves an edit behind unsaved.
     fun save(rateNow: Boolean, reviewNow: Boolean = false) {
         if (saving) return
+        // Past this size SQLite could not hand the row back, and every screen that lists topics would crash on it.
+        if (listOf(title, recallPrompt, keyPointsText, notes, sourceLink).sumOf(com.example.data.BackupInput::utf8Size) >
+            com.example.data.BackupInput.MAX_RECORD_TEXT_BYTES
+        ) {
+            android.widget.Toast.makeText(
+                reminderContext,
+                when (strings.languageCode) {
+                    "fa" -> "متن این مبحث بیش از حد طولانی است. بخشی از یادداشت را کوتاه کن یا به فایلش لینک بده."
+                    "de" -> "Der Text dieses Themas ist zu lang. Kürze die Notizen oder verlinke stattdessen die Datei."
+                    else -> "This topic's text is too long to save. Shorten the notes, or link to the file instead."
+                },
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
         saving = true
         rateNowAfterSave = rateNow
         reviewNowAfterSave = reviewNow
@@ -491,7 +520,7 @@ fun AddUnitScreen(
                     else -> onBack()
                 }
             },
-            onError = { saving = false },
+            onError = { saveFailed() },
             onDuplicate = {
                 saving = false
                 android.widget.Toast.makeText(
@@ -566,7 +595,7 @@ fun AddUnitScreen(
                                     com.example.notifications.TodayRefresh.afterChange(reminderContext)
                                     if (rateNowAfterSave && newId != null) onRateNow(newId) else onBack()
                                 },
-                                onError = { saving = false },
+                                onError = { saveFailed() },
                                 skipArchivedDuplicateCheck = true)
                         }) { Text(when (strings.languageCode) { "fa" -> "ایجاد مبحث جدید"; "de" -> "Neu anlegen"; else -> "Create new" }) }
                         TextButton(onClick = { archivedDuplicate = null }) { Text(strings.cancel) }

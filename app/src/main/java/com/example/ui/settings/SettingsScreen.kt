@@ -66,12 +66,6 @@ private fun AutoBackupCard(language: String, useJalali: Boolean, refresh: Int) {
     val lastErrorAt = remember(tick, refresh) { prefs.getLong(com.example.data.AutoBackup.PREF_LAST_ERROR_AT, 0L) }
     fun t(fa: String, de: String, en: String) = when (language) { "fa" -> fa; "de" -> de; else -> en }
 
-    val tooLarge = t(
-        "حجم داده‌ها از حد بازیابی بیشتر است. پشتیبان قبلی حفظ شد. می‌توانی یک نسخهٔ کامل برای بایگانی ذخیره کنی.",
-        "Zu groß zum Wiederherstellen. Die vorige Sicherung bleibt erhalten. Ein manueller Export ist weiterhin möglich.",
-        "Too large to restore. Your earlier backups are safe. You can still save a full archive manually.",
-    )
-
     fun backUpNow() {
         busy = true
         scope.launch {
@@ -82,9 +76,7 @@ private fun AutoBackupCard(language: String, useJalali: Boolean, refresh: Int) {
                 val msg = when (outcome) {
                     is com.example.data.AutoBackup.Outcome.Written -> t("پشتیبان ذخیره شد", "Sicherung gespeichert", "Backup saved")
                     is com.example.data.AutoBackup.Outcome.Skipped -> t("چیزی برای پشتیبان‌گیری نیست", "Nichts zu sichern", "Nothing to back up yet")
-                    is com.example.data.AutoBackup.Outcome.Failed ->
-                        if (outcome.message == com.example.data.BackupInput.LIMIT_MESSAGE) tooLarge
-                        else t("پشتیبان‌گیری ناموفق بود", "Sicherung fehlgeschlagen", "Backup failed")
+                    is com.example.data.AutoBackup.Outcome.Failed -> t("پشتیبان‌گیری ناموفق بود", "Sicherung fehlgeschlagen", "Backup failed")
                 }
                 android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
             } finally {
@@ -148,8 +140,7 @@ private fun AutoBackupCard(language: String, useJalali: Boolean, refresh: Int) {
                 if (lastErrorAt > lastOkAt) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        if (prefs.getString(com.example.data.AutoBackup.PREF_LAST_ERROR, null) ==
-                            com.example.data.BackupInput.LIMIT_MESSAGE) tooLarge else t(
+                        t(
                             "آخرین پشتیبان‌گیری ناموفق بود. اگر پوشه جابه‌جا یا پاک شده، دوباره انتخابش کن.",
                             "Die letzte Sicherung ist fehlgeschlagen. Wähle den Ordner erneut, falls er verschoben oder gelöscht wurde.",
                             "The last backup failed. If the folder was moved or deleted, choose it again.",
@@ -289,19 +280,19 @@ fun SettingsScreen(onBack: () -> Unit, onLanguageChange: (String) -> Unit = {}, 
     ) { uri ->
         if (uri != null) {
             DataOperations.run(preparingFile) {
-                var withinLimits = false
+                var restorableHere = false
                 val ok = writePickedDocument(appContext, uri) {
-                    withinLimits = com.example.data.BackupManager.writeManualBackup(appContext, it)
+                    restorableHere = com.example.data.BackupManager.writeBackup(appContext, it)
                 }
-                if (ok && withinLimits) NotificationScheduler.transientPrefs(appContext).edit {
+                if (ok) NotificationScheduler.transientPrefs(appContext).edit {
                     putLong(com.example.data.AutoBackup.PREF_LAST_MANUAL_AT, System.currentTimeMillis())
                 }
                 val message = when {
                     !ok -> if (language == "fa") "ذخیرهٔ پشتیبان ناموفق بود" else if (language == "de") "Sicherung fehlgeschlagen" else "Backup failed"
-                    !withinLimits -> when (language) {
-                        "fa" -> "فایل کامل ذخیره شد، اما برای بازیابی در این نسخه بیش از حد بزرگ است. پشتیبان قبلی را نگه دار."
-                        "de" -> "Die Datei ist zu groß zum Wiederherstellen. Behalte die vorige Sicherung."
-                        else -> "File saved, but too large to restore in this version. Keep your earlier backup."
+                    !restorableHere -> when (language) {
+                        "fa" -> "پشتیبان کامل ذخیره شد، اما شاید حافظهٔ این گوشی برای بازیابی‌اش کافی نباشد."
+                        "de" -> "Vollständig gesichert, aber dieses Telefon hat vielleicht zu wenig Speicher, um die Datei wiederherzustellen."
+                        else -> "Backup saved in full, but this phone may not have enough memory to restore it."
                     }
                     else -> if (language == "fa") "پشتیبان ذخیره شد" else if (language == "de") "Sicherung gespeichert" else "Backup saved"
                 }
@@ -368,9 +359,9 @@ fun SettingsScreen(onBack: () -> Unit, onLanguageChange: (String) -> Unit = {}, 
                                 appContext,
                                 when (failure) {
                                     is com.example.data.BackupInput.Limit -> when (language) {
-                                        "fa" -> "حجم یا ساختار فایل از حد مجاز بازیابی فراتر است. اطلاعاتت تغییری نکرد."
-                                        "de" -> "Die Sicherung ist zu groß oder zu komplex. Deine Daten bleiben unverändert."
-                                        else -> "This backup is too large or complex to restore safely. Your data is unchanged."
+                                        "fa" -> "این فایل برای حافظهٔ این گوشی بیش از حد بزرگ است. داده‌هایت تغییری نکرد."
+                                        "de" -> "Diese Datei ist zu groß für den Speicher dieses Telefons. Deine Daten bleiben unverändert."
+                                        else -> "This file is too large for this phone's memory. Your data is unchanged."
                                     }
                                     is com.example.data.BackupManager.UnreadableFile -> when (language) {
                                         "fa" -> "فایل باز نشد — دوباره انتخابش کن یا اول آن را در حافظهٔ گوشی ذخیره کن."
@@ -382,13 +373,7 @@ fun SettingsScreen(onBack: () -> Unit, onLanguageChange: (String) -> Unit = {}, 
                                         "de" -> "Diese Sicherung stammt aus einer neueren Yadora-Version — aktualisiere zuerst die App."
                                         else -> "This backup was made by a newer version of Yadora — update the app first."
                                     }
-                                    is com.example.data.BackupManager.NotRestored -> if (failure.cause is com.example.data.BackupInput.Limit) {
-                                        when (language) {
-                                            "fa" -> "داده‌های فعلی برای ساخت پشتیبان ایمن بیش از حد بزرگ‌اند. چیزی تغییر نکرد."
-                                            "de" -> "Die aktuellen Daten sind zu groß für eine Sicherung. Nichts wurde geändert."
-                                            else -> "Your current library is too large for a safety backup. Nothing changed."
-                                        }
-                                    } else when (language) {
+                                    is com.example.data.BackupManager.NotRestored -> when (language) {
                                         "fa" -> "بازیابی انجام نشد و چیزی تغییر نکرد. اگر حافظهٔ گوشی پر است، کمی جا باز کن و دوباره امتحان کن."
                                         "de" -> "Wiederherstellung fehlgeschlagen, nichts wurde geändert. Ist der Speicher voll, schaffe Platz und versuche es erneut."
                                         else -> "Restore failed, and nothing was changed. If the phone's storage is full, free some space and try again."

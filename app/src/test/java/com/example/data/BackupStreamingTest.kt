@@ -232,4 +232,33 @@ class BackupStreamingTest {
         BackupManager.deleteAllData(app)
         assertTrue("nothing personal lingers in the cache", !file.exists())
     }
+
+    /** What the export says about this phone must be what the restore then does: the writer never charges less. */
+    @Test fun `a file the writer calls restorable is one the reader accepts`() {
+        val topics = 5_000 // more distinct short texts than the pool of repeated words can hold
+        val reviews = 20_000
+        val json = buildString {
+            append("{\"studyUnits\":[")
+            repeat(topics) { if (it > 0) append(','); append("{\"id\":$it,\"title\":\"Topic $it\",\"source\":\"Book, page $it\"}") }
+            append("],\"reviewLogs\":[")
+            repeat(reviews) { if (it > 0) append(','); append("{\"id\":$it,\"memoryRating\":\"Good\",\"understandingRating\":\"Clear\",\"logType\":\"RECALL\"}") }
+            append("]}")
+        }
+        fun written(budget: Long) = BackupInput.Limits(budget, enforce = false).apply {
+            rows("studyUnits", topics)
+            repeat(topics) { text("Topic $it"); text("Book, page $it") }
+            rows("reviewLogs", reviews)
+        }
+        // The smallest budget the writer calls enough. It leaves out the few words every review shares: 1 KB more.
+        var low = 0L
+        var enough = 1L shl 30
+        while (enough - low > 1024) { val mid = (low + enough) / 2; if (written(mid).withinLimits) enough = mid else low = mid }
+        val input = BackupInput(BackupInput.Limits(enough + 1024))
+        val reader = android.util.JsonReader(json.reader())
+        reader.beginObject()
+        var rows = 0
+        while (reader.hasNext()) input.records(reader, input.section(reader)) { _, _ -> rows++ }
+        reader.endObject()
+        assertEquals(topics + reviews, rows)
+    }
 }

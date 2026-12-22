@@ -362,7 +362,7 @@ object AnalyticsExporter {
         })
 
         // Everything above is small; stream it out, then the long arrays record by record.
-        val w = android.util.JsonWriter(java.io.OutputStreamWriter(java.io.BufferedOutputStream(out), Charsets.UTF_8))
+        val w = JsonStreams.writer(out)
         w.beginObject()
         root.keys().forEach { k -> w.name(k); w.jsonValue(root.opt(k)) }
 

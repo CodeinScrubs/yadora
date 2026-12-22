@@ -17,6 +17,13 @@ import org.json.JSONObject
  */
 internal object JsonStreams {
 
+    /**
+     * The one writer for everything that streams JSON. JsonWriter hands over every quote, comma and name on its own, and
+     * without a buffer of characters in front of it each one ran through the UTF-8 encoder separately.
+     */
+    fun writer(out: java.io.OutputStream): JsonWriter =
+        JsonWriter(java.io.BufferedWriter(java.io.OutputStreamWriter(out, Charsets.UTF_8), 64 * 1024))
+
     fun JsonWriter.field(name: String, value: String?): JsonWriter {
         name(name); if (value == null) nullValue() else value(value); return this
     }
