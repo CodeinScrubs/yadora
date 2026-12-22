@@ -32,6 +32,7 @@ import com.example.data.repository.MedReviewRepository
 import com.example.domain.model.MemoryRating
 import com.example.domain.model.UnderstandingRating
 import com.example.domain.srs.MedScheduler
+import com.example.ui.savedWrite
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -98,19 +99,18 @@ class AddUnitViewModel(val repository: MedReviewRepository) : ViewModel() {
     }
     
     /** Restore an archived topic (with its whole history) instead of creating a duplicate. */
-    fun restoreArchived(id: Long, onRestored: () -> Unit) {
+    fun restoreArchived(id: Long, onError: () -> Unit = {}, onRestored: () -> Unit) {
         viewModelScope.launch {
-            repository.unarchiveUnit(id)
-            onRestored()
+            if (savedWrite("restoring an archived topic") { repository.unarchiveUnit(id) }.isSuccess) onRestored() else onError()
         }
     }
 
-    fun saveSubject(name: String, colorHex: String?, onSaved: (Long) -> Unit = {}) {
+    fun saveSubject(name: String, colorHex: String?, onError: () -> Unit = {}, onSaved: (Long) -> Unit = {}) {
         viewModelScope.launch {
             // Reuse an existing subject with the same (normalized) name instead of creating a duplicate.
             val existing = subjects.value.firstOrNull { it.name.trim().equals(name.trim(), ignoreCase = true) }
-            val id = existing?.id ?: repository.insertSubject(name.trim(), colorHex)
-            onSaved(id)
+            val id = existing?.id ?: savedWrite("adding a subject") { repository.insertSubject(name.trim(), colorHex) }.getOrNull()
+            if (id != null) onSaved(id) else onError()
         }
     }
 
@@ -299,9 +299,9 @@ class AddUnitViewModel(val repository: MedReviewRepository) : ViewModel() {
         viewModelScope.launch {
             // If replay aborts (a corrupt log, or a day outside its neighbours), the topic is left untouched — never
             // half-replayed.
-            val result = runCatching { repository.editReviewRating(unitId, logId, mem, und, newReviewedAt) }
-            if (result.isSuccess) existingUnit = repository.getUnitById(unitId)
-            onComplete(result.isSuccess)
+            val corrected = savedWrite("correcting a review") { repository.editReviewRating(unitId, logId, mem, und, newReviewedAt) }.isSuccess
+            if (corrected) existingUnit = repository.getUnitById(unitId)
+            onComplete(corrected)
         }
     }
 }
@@ -575,7 +575,7 @@ fun AddUnitScreen(
                 }) },
                 confirmButton = {
                     TextButton(onClick = {
-                        viewModel.restoreArchived(arch.id) {
+                        viewModel.restoreArchived(arch.id, onError = { saveFailed() }) {
                             com.example.notifications.TodayRefresh.afterChange(reminderContext)
                             archivedDuplicate = null
                             onBack()
@@ -587,6 +587,7 @@ fun AddUnitScreen(
                         // Same title but genuinely different topic (e.g. another subject): the archived
                         // match is only an OFFER — creating a new topic must never be blocked by it.
                         TextButton(onClick = {
+                            if (saving) return@TextButton // one save at a time, as the other buttons here
                             archivedDuplicate = null
                             saving = true
                             viewModel.saveUnit(title, selectedSubjectId, null, "Topic", recallPrompt.trim(), com.example.domain.srs.KeyPoints.normalize(keyPointsText), notes, sourceLink, highYield, studiedAt, nextReviewAt,
@@ -858,7 +859,7 @@ fun AddUnitScreen(
                             enabled = newSubjectName.isNotBlank(),
                             onClick = {
                                 if (newSubjectName.isNotBlank()) {
-                                    viewModel.saveSubject(newSubjectName, if (newSubjectColor.isBlank()) null else newSubjectColor) { newId ->
+                                    viewModel.saveSubject(newSubjectName, if (newSubjectColor.isBlank()) null else newSubjectColor, onError = { saveFailed() }) { newId ->
                                         selectedSubjectId = newId
                                     }
                                     newSubjectName = ""

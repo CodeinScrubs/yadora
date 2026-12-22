@@ -234,8 +234,8 @@ the run, so regenerate it the day you use it (`--tests "com.example.data.DeviceS
 - `namespace = "com.example"` — deliberately kept; internal names
   (`medreview_db`, `medreview_settings`, channel ids) are intentionally NOT
   renamed. Cosmetic churn only; skip it.
-- Version: `versionName` is the public string (currently "1.1"); bump
-  `versionCode` by 1 for every Play upload (currently 4).
+- Version: `versionName` is the public string (currently "1.1.1"); bump
+  `versionCode` by 1 for every store upload (currently 5; 4 is the 1.1 on Cafe Bazaar and on the owner's phone).
 
 ## Architecture
 
@@ -476,7 +476,8 @@ These were decided deliberately. Re-suggesting them wastes a session:
   (`MedScheduler.floorsSameDayHard`; `Fsrs6.nextState`'s `floorSameDayHard`, false = 6.3.1), a correction re-decides
   the edited row under today's, and no stored row is rewritten. `SameDayHardFloorTest`. The export's default-set
   label is `FSRS6-DEFAULT-21-PYFSRS-6.3.2`; the weights and the bounds are the same. And the stability floor is 0.001,
-  not 0.01.
+  not 0.01. Checked 2026-12-22: py-fsrs 6.3.3 and 6.3.4 (November 2026) change its own fuzz rounding and the time zones it
+  accepts, not the equations or the weights, so the pin stands.
   A fifth was found only after the goldens were extended to the COMPOSED step: Yadora clamped
   stability at a MAXIMUM of 3650 days, which the reference does not do. Testing the internal
   functions alone left the seams unchecked — branch selection, argument order, final clamps — and
@@ -1887,6 +1888,41 @@ These were decided deliberately. Re-suggesting them wastes a session:
     learners, and the gate stays.
   - **The owner's call:** an old research export (`plans/yadora_analytics.json`), a device serial and local paths left the
     tree but stay in the PUBLIC history (issue #49, docs/REPOSITORY_PRIVACY.md). Rewriting history needs the owner's yes.
+- **A release check, 2026-12-22** (the owner asked whether `main` is ready for the phone and no worse than any earlier
+  commit). Today's `main` against `4e0dfc5`, the source of the 1.1 on the owner's phone.
+  - **No regression found:** both simulated years (`OwnerYearSoakTest`, `TwoYearSoakTest`) run on October's code and on
+    today's give the SAME 4,250 topics and 41,089 reviews, every field of every row; only wall-clock stamps, the research
+    id and the new `studyMinutesCensored` differ. Notifications, widget, Today, Library, onboarding, theme, strings, the
+    two FSRS kernels, the optimizer, the calibration, the manifest, resources, Room schemas and dependencies were
+    byte-identical to October before this check's own fixes. Of the 507 named tests that ever existed, the 24 that are
+    gone each went with a decision recorded here or with a rule that was replaced.
+  - **Found and fixed, all of them in October's build too** (`QuickTapsTest`: six of its seven tests fail on that
+    code; the seventh, a double tap on "Create new", passed there too):
+    - a screen that is fading out still takes taps, so a double tap on Back in Settings, or on Done after a review, closed
+      Today underneath as well and left an empty app; a save that finished after the learner had left the form did the
+      same. Only the screen on top may navigate now (`MedReviewApp`'s `ifOnTop`): every new route callback goes through it;
+    - the second half of a double tap landed on whatever the first half had brought there. On Done after a review that was
+      "Undo last rating" (the bottom bar comes back and pushes the fading page up), so a review the screen had just called
+      saved was taken back without a word; on Easy, Medium or Hard it answered the understanding question too; on the
+      language screen's Continue it could press Continue on the reminders step, shown only once (a possibility: the two
+      do not overlap at 1080x2400). The first two were seen on emulators (Android 8 and 16) running the exact 1.1 APK,
+      with the database pulled before and after. `ui/components/OneTapPerStep` ignores a press
+      within half a second of the last release, in the same spot, once the screen or the question has changed; a tap
+      elsewhere, or on something unchanged, is untouched. A new multi-step screen wants it as well;
+    - Back in the same moment as an answer ended the view model and rolled the review back without a word (Undo, "Not
+      today", a rating correction and the Library's actions the same). A write the learner asked for now runs to its end
+      (`ui/SavedWrite`, `NonCancellable`); a new write from a view model uses it;
+    - restoring an archived topic from the Add screen, or adding a subject, took the app down if the write failed (a full
+      phone).
+  - **The update itself, on an emulator** (Android 8.0, 320 dp, Persian): the EXACT 1.1 APK of the owner's phone (re-signed
+    with the SDK debug key, emulator only), the seed restored, two first ratings, a review with minutes, a Forgot, a "Not
+    today" and an automatic-backup folder; then 1.1.1 (5) installed over it. Every row of every table and both preference
+    files identical, both reminders re-armed exact, the backup folder still writable; then both double taps, Undo (every
+    row back), a test reminder with Today's count, and the export replayed 130 of 130 logs across the two versions. On
+    Android 16 (1080x2400) the same: a full backup before and after the update differs by the APP_VERSION row alone,
+    both reminders exact (`exactAllowReason=permission`), the reminder with its 16 topic notifications, the Maestro tour.
+    LESSON: "Saved" on the screen is not proof. Pull the database (or export a backup) after each tap; that is what
+    showed the review disappearing. Not checked: the Samsung (real data), One UI, Doze and battery over real days.
 - Exact alarms: ONLY `SCHEDULE_EXACT_ALARM` is declared (user-grantable; inexact
   fallback + Reminder Health + permission-regrant receiver handle denial).
   `USE_EXACT_ALARM` was removed 2026-07 per Play policy (declare one, not both).

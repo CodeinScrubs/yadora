@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -28,6 +29,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.data.repository.MedReviewRepository
 import com.example.ui.add.AddUnitScreen
+import com.example.ui.components.oneTapPerStep
 import com.example.ui.library.LibraryScreen
 import com.example.ui.navigation.Screen
 import com.example.ui.progress.ProgressScreen
@@ -56,6 +58,14 @@ fun MedReviewApp(
     val showBottomBar = currentDestination?.route?.let { route ->
         route.contains("Today") || route.contains("Library") || route.contains("Progress")
     } ?: true
+
+    // Only the screen on top may open or close another. One that is fading out still takes taps, so a double tap on Back or
+    // Done left twice, and the second time closed the screen underneath: from Settings or a saved review that was Today,
+    // the last one, and the app stood empty. A save that finished just after the learner had left the form did the same
+    // (a production review, 2026-12-22). Two quick taps on two topics open the first one only.
+    fun NavBackStackEntry.ifOnTop(action: () -> Unit) {
+        if (navController.currentBackStackEntry?.id == id) action()
+    }
 
     // A "Review now" notification/alarm opens Today, where the learner picks a topic: there is no session to start
     // (the owner's decision, 2026-10-09). It used to open today's plan as a session.
@@ -92,6 +102,8 @@ fun MedReviewApp(
     }
 
     Scaffold(
+        // The second half of a double tap does nothing on the screen the first half opened or uncovered.
+        modifier = Modifier.oneTapPerStep { navController.currentBackStackEntry?.id },
         bottomBar = {
             if (showBottomBar) {
 // Keep the same imports but ensure we have everything
@@ -148,90 +160,96 @@ fun MedReviewApp(
             popEnterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(com.example.ui.theme.AppMotion.StandardMs, easing = com.example.ui.theme.AppMotion.Standard)) },
             popExitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(com.example.ui.theme.AppMotion.FastMs)) },
         ) {
-            composable<Screen.Today> {
+            composable<Screen.Today> { entry ->
                 TodayScreen(
                     repository = repository,
-                    onNavigateToAdd = { navController.navigate(Screen.AddUnit) { launchSingleTop = true } },
-                    onNavigateToReview = { unitId -> navController.navigate(Screen.ReviewSession(unitId)) { launchSingleTop = true } },
+                    onNavigateToAdd = { entry.ifOnTop { navController.navigate(Screen.AddUnit) { launchSingleTop = true } } },
+                    onNavigateToReview = { unitId -> entry.ifOnTop { navController.navigate(Screen.ReviewSession(unitId)) { launchSingleTop = true } } },
                     // One topic from Today's list, with where it was (PLAN / EXTRA / AHEAD), for the logs.
-                    onReviewFromToday = { unitId, kind -> navController.navigate(Screen.ReviewSession(unitId, kind = kind)) { launchSingleTop = true } },
-                    onNavigateToEdit = { unitId -> navController.navigate(Screen.EditUnit(unitId)) { launchSingleTop = true } },
-                    onNavigateToSettings = { navController.navigate(Screen.Settings) { launchSingleTop = true } }
+                    onReviewFromToday = { unitId, kind -> entry.ifOnTop { navController.navigate(Screen.ReviewSession(unitId, kind = kind)) { launchSingleTop = true } } },
+                    onNavigateToEdit = { unitId -> entry.ifOnTop { navController.navigate(Screen.EditUnit(unitId)) { launchSingleTop = true } } },
+                    onNavigateToSettings = { entry.ifOnTop { navController.navigate(Screen.Settings) { launchSingleTop = true } } }
                 )
             }
-            composable<Screen.Library> {
+            composable<Screen.Library> { entry ->
                 LibraryScreen(
                     repository = repository,
-                    onNavigateToEdit = { unitId -> navController.navigate(Screen.EditUnit(unitId)) { launchSingleTop = true } },
-                    onNavigateToAdd = { navController.navigate(Screen.AddUnit) { launchSingleTop = true } },
-                    onNavigateToSettings = { navController.navigate(Screen.Settings) { launchSingleTop = true } },
+                    onNavigateToEdit = { unitId -> entry.ifOnTop { navController.navigate(Screen.EditUnit(unitId)) { launchSingleTop = true } } },
+                    onNavigateToAdd = { entry.ifOnTop { navController.navigate(Screen.AddUnit) { launchSingleTop = true } } },
+                    onNavigateToSettings = { entry.ifOnTop { navController.navigate(Screen.Settings) { launchSingleTop = true } } },
                     // On-demand review of one topic, due or not (a self-test before an exam).
-                    onNavigateToReview = { unitId -> navController.navigate(Screen.ReviewSession(unitId)) { launchSingleTop = true } }
+                    onNavigateToReview = { unitId -> entry.ifOnTop { navController.navigate(Screen.ReviewSession(unitId)) { launchSingleTop = true } } }
                 )
             }
-            composable<Screen.Progress> {
+            composable<Screen.Progress> { entry ->
                 ProgressScreen(
                     repository = repository,
-                    onNavigateToSettings = { navController.navigate(Screen.Settings) { launchSingleTop = true } }
+                    onNavigateToSettings = { entry.ifOnTop { navController.navigate(Screen.Settings) { launchSingleTop = true } } }
                 )
             }
-            composable<Screen.AddUnit> {
+            composable<Screen.AddUnit> { entry ->
                 AddUnitScreen(
                     repository = repository,
                     unitId = null,
-                    onBack = { navController.popBackStack() },
+                    onBack = { entry.ifOnTop { navController.popBackStack() } },
                     // "Save and rate now": the study just happened, so its first rating is logged at once
                     // instead of waiting in Today. The Add screen is replaced, so Back returns to where
                     // the learner came from.
                     onRateNow = { newId ->
-                        navController.popBackStack()
-                        navController.navigate(Screen.ReviewSession(newId)) { launchSingleTop = true }
+                        entry.ifOnTop {
+                            navController.popBackStack()
+                            navController.navigate(Screen.ReviewSession(newId)) { launchSingleTop = true }
+                        }
                     },
                     onOpenRelatedTopic = { id, archived ->
                         // Keep the Add draft in the back stack: viewing a match never creates a duplicate,
                         // overwrites the existing topic or silently restores an archived topic.
-                        if (archived) navController.navigate(Screen.EditUnit(id)) { launchSingleTop = true }
-                        else navController.navigate(Screen.ReviewSession(id)) { launchSingleTop = true }
+                        entry.ifOnTop {
+                            if (archived) navController.navigate(Screen.EditUnit(id)) { launchSingleTop = true }
+                            else navController.navigate(Screen.ReviewSession(id)) { launchSingleTop = true }
+                        }
                     },
                 )
             }
-            composable<Screen.EditUnit> { backStackEntry ->
-                val editUnit = backStackEntry.toRoute<Screen.EditUnit>()
+            composable<Screen.EditUnit> { entry ->
+                val editUnit = entry.toRoute<Screen.EditUnit>()
                 AddUnitScreen(
                     repository = repository,
                     unitId = editUnit.unitId,
-                    onBack = { navController.popBackStack() },
+                    onBack = { entry.ifOnTop { navController.popBackStack() } },
                     // "Save and review now": the review replaces this page, so Back returns to where the topic was
                     // opened (the Library, Today), exactly like "Save and rate now" for a new topic.
                     onReviewNow = { id ->
-                        navController.popBackStack()
-                        navController.navigate(Screen.ReviewSession(id)) { launchSingleTop = true }
+                        entry.ifOnTop {
+                            navController.popBackStack()
+                            navController.navigate(Screen.ReviewSession(id)) { launchSingleTop = true }
+                        }
                     },
                     showReviewNow = !editUnit.fromReview,
                 )
             }
-            composable<Screen.ReviewSession> { backStackEntry ->
-                val reviewSession = backStackEntry.toRoute<Screen.ReviewSession>()
+            composable<Screen.ReviewSession> { entry ->
+                val reviewSession = entry.toRoute<Screen.ReviewSession>()
                 ReviewSessionScreen(
                     repository = repository,
                     unitId = reviewSession.unitId,
                     ignoreLimit = reviewSession.ignoreLimit,
                     ahead = reviewSession.ahead,
                     kind = reviewSession.kind,
-                    onNavigateToEdit = { id -> navController.navigate(Screen.EditUnit(id, fromReview = true)) { launchSingleTop = true } },
-                    onFinish = { navController.popBackStack() }
+                    onNavigateToEdit = { id -> entry.ifOnTop { navController.navigate(Screen.EditUnit(id, fromReview = true)) { launchSingleTop = true } } },
+                    onFinish = { entry.ifOnTop { navController.popBackStack() } }
                 )
             }
-            composable<Screen.Settings> {
+            composable<Screen.Settings> { entry ->
                 SettingsScreen(
-                    onBack = { navController.popBackStack() },
+                    onBack = { entry.ifOnTop { navController.popBackStack() } },
                     onLanguageChange = onLanguageChange,
-                    onOpenThemeSettings = { navController.navigate(Screen.ThemeSettings) { launchSingleTop = true } }
+                    onOpenThemeSettings = { entry.ifOnTop { navController.navigate(Screen.ThemeSettings) { launchSingleTop = true } } }
                 )
             }
-            composable<Screen.ThemeSettings> {
+            composable<Screen.ThemeSettings> { entry ->
                 ThemeSettingsScreen(
-                    onBack = { navController.popBackStack() },
+                    onBack = { entry.ifOnTop { navController.popBackStack() } },
                     onThemeChange = onThemeChange
                 )
             }

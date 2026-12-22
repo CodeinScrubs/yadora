@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
@@ -11,6 +12,7 @@ import androidx.core.graphics.toColorInt
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.ui.MedReviewApp
+import com.example.ui.components.oneTapPerStep
 import kotlinx.coroutines.launch
 import com.example.ui.theme.MyApplicationTheme
 
@@ -153,6 +155,11 @@ class MainActivity : ComponentActivity() {
             com.example.ui.i18n.LocalStrings provides appStrings,
             com.example.ui.i18n.LocalUseJalali provides useJalali
         ) {
+            // A double tap on the language screen's Continue must not also press Continue on the reminders step, which is
+            // shown only once.
+            androidx.compose.foundation.layout.Box(
+                androidx.compose.ui.Modifier.fillMaxSize().oneTapPerStep { languageSelected to remindersSetupDone },
+            ) {
             if (!languageSelected) {
                 com.example.ui.language.LanguageSelectionScreen(onLanguageSelected = { lang ->
                     sharedPrefs.edit {
@@ -168,8 +175,8 @@ class MainActivity : ComponentActivity() {
                 val showRemindersSetup = androidx.compose.runtime.remember(remindersSetupDone) {
                     com.example.ui.onboarding.RemindersSetupPolicy.shouldShow(
                         setupDone = remindersSetupDone,
-                        notificationsEnabled = androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled(),
-                        exactAlarmsAllowed = com.example.notifications.NotificationScheduler.canScheduleExact(this),
+                        notificationsEnabled = androidx.core.app.NotificationManagerCompat.from(this@MainActivity).areNotificationsEnabled(),
+                        exactAlarmsAllowed = com.example.notifications.NotificationScheduler.canScheduleExact(this@MainActivity),
                     )
                 }
                 if (showRemindersSetup) {
@@ -183,7 +190,7 @@ class MainActivity : ComponentActivity() {
                         }
                         remindersSetupDone = true
                         // Whatever was just granted takes effect now, not at the next re-arm.
-                        runCatching { com.example.notifications.NotificationScheduler.scheduleDailyReminder(this) }
+                        runCatching { com.example.notifications.NotificationScheduler.scheduleDailyReminder(this@MainActivity) }
                     })
                 } else {
                 MedReviewApp(
@@ -201,6 +208,7 @@ class MainActivity : ComponentActivity() {
                     openTopic = openTopicSignal.value,
                 )
                 }
+            }
             }
         }
       }

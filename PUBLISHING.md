@@ -22,7 +22,8 @@ This is written for someone who has never published an Android app. Follow it to
   later = a different app = every user loses their data. It's already correct; never touch it.
 - **App name shown to users:** Yadora.
 - **Version:** `versionName` is what users see; `versionCode` is the machine counter. v1.0 shipped as
-  `versionCode = 3`. The source is now `versionName = "1.1"`, `versionCode = 4`.
+  `versionCode = 3`, and v1.1 (Cafe Bazaar, October 2026) as `versionCode = 4`. The source is now
+  `versionName = "1.1.1"`, `versionCode = 5`.
   **Every upload to Play must have a versionCode strictly higher than the last one uploaded.** Bump
   it in `app/build.gradle.kts` before each upload.
 

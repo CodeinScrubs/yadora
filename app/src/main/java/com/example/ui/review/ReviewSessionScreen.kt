@@ -33,6 +33,7 @@ import com.example.data.repository.MedReviewRepository
 import com.example.domain.model.MemoryRating
 import com.example.domain.model.UnderstandingRating
 import com.example.domain.srs.MedScheduler
+import com.example.ui.components.oneTapPerStep
 import com.example.ui.i18n.stateLabel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -554,7 +555,9 @@ class ReviewViewModel(
         viewModelScope.launch {
             try {
                 // One transaction: restore the unit AND delete its log together (see undoReview).
-                if (!repository.undoReview(historyItem.review)) {
+                // Non-cancellable like the rating (rateCurrentUnit): leaving the screen must not take the tap back.
+                val undone = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { repository.undoReview(historyItem.review) }
+                if (!undone) {
                     // A later review, correction, merge, restore or deferral won. Drop this stale undo
                     // entry without decrementing the session's counts or overwriting the newer work.
                     canUndo = ratedStack.isNotEmpty()
@@ -645,21 +648,25 @@ class ReviewViewModel(
             // The one commit path (MedReviewRepository.rateUnit): reload, project onto the current model,
             // schedule with the same MedScheduler.review() the buttons previewed, and write the row and its
             // log in one transaction. The tests that pin what a rating writes call the same function.
-            val rated = repository.rateUnit(
-                unitId = currentId,
-                now = now,
-                memoryRating = memoryRating,
-                understandingRating = understandingRating,
-                understandingAsked = understandingAsked,
-                methods = methods,
-                questionsCorrect = questionsCorrect,
-                questionsTotal = questionsTotal,
-                sessionKind = sessionKind,
-                reviewDurationMs = (wallClock - unitShownAt).coerceIn(0L, 30 * 60 * 1000L),
-                studyMinutes = studyMinutes,
-                loggedAt = wallClock,
-                preview = previewModel,
-            )
+            // Non-cancellable: going Back at once ends this view model, and its scope with it, which rolled the write
+            // back. The answer was given, so it is saved whatever the screen does (a production review, 2026-12-22).
+            val rated = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                repository.rateUnit(
+                    unitId = currentId,
+                    now = now,
+                    memoryRating = memoryRating,
+                    understandingRating = understandingRating,
+                    understandingAsked = understandingAsked,
+                    methods = methods,
+                    questionsCorrect = questionsCorrect,
+                    questionsTotal = questionsTotal,
+                    sessionKind = sessionKind,
+                    reviewDurationMs = (wallClock - unitShownAt).coerceIn(0L, 30 * 60 * 1000L),
+                    studyMinutes = studyMinutes,
+                    loggedAt = wallClock,
+                    preview = previewModel,
+                )
+            }
             if (rated == null) {
                 // The topic was deleted (from the Edit screen, say) while it sat on screen: there is nothing to
                 // rate, so move on instead of leaving the session stuck on a card every button ignores.
@@ -745,7 +752,8 @@ class ReviewViewModel(
                 }.timeInMillis
                 // One transactional deferral (v5 semantics: deferredUntil set, modelDueAt untouched,
                 // audit event atomic with the schedule change).
-                repository.procrastinateUnit(currentId, tomorrow)
+                // Non-cancellable like the rating (rateCurrentUnit).
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { repository.procrastinateUnit(currentId, tomorrow) }
                 com.example.notifications.NotificationScheduler.scheduleDailyReminder(getApplication())
                 com.example.notifications.TodayRefresh.afterChange(getApplication())
                 advanceUnit()
@@ -884,7 +892,11 @@ fun ReviewSessionScreen(
         }
     }
 
-    Scaffold(snackbarHost = { androidx.compose.material3.SnackbarHost(snackbarHostState) }) { padding ->
+    Scaffold(
+        snackbarHost = { androidx.compose.material3.SnackbarHost(snackbarHostState) },
+        // Each answer brings the next question to the same place: a double tap answers one of them.
+        modifier = Modifier.oneTapPerStep { currentUnitState?.id to selectedMemory },
+    ) { padding ->
         val currentUnit = currentUnitState
         Column(
             modifier = Modifier
