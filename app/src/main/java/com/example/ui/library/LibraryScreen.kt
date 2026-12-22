@@ -36,6 +36,7 @@ import androidx.compose.foundation.rememberScrollState
 import kotlinx.coroutines.launch
 
 import com.example.data.repository.MedReviewRepository
+import com.example.ui.savedWrite
 import com.example.ui.today.StudyUnitCard
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -141,39 +142,34 @@ class LibraryViewModel(private val repository: MedReviewRepository) : ViewModel(
         .flowOn(kotlinx.coroutines.Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Every action runs under runCatching so a DB failure surfaces as "didn't work" instead of an
-    // unhandled coroutine exception, and onComplete still runs so the UI can never stick in
-    // selection mode with a spinner. Matches the discipline already used for review commits. The
-    // single-topic actions had none of it, and a failed write (a full phone) took the app down (a
-    // production review, 2026-10-10).
+    // Every action is a savedWrite: it finishes even if the Library is left at once (a merge of long histories takes a
+    // moment), a DB failure surfaces as "didn't work" instead of an unhandled coroutine exception, and onComplete still
+    // runs, so the UI can never stick in selection mode with a spinner. The single-topic actions had none of it, and a
+    // failed write (a full phone) took the app down (a production review, 2026-10-10).
     fun archiveUnit(unitId: Long, onComplete: () -> Unit = {}) {
         viewModelScope.launch {
-            runCatching { repository.archiveUnit(unitId) }
-                .onFailure { android.util.Log.w("Yadora", "archive failed", it) }
+            savedWrite("archive") { repository.archiveUnit(unitId) }
             onComplete()
         }
     }
 
     fun unarchiveUnit(unitId: Long, onComplete: () -> Unit = {}) {
         viewModelScope.launch {
-            runCatching { repository.unarchiveUnit(unitId) }
-                .onFailure { android.util.Log.w("Yadora", "unarchive failed", it) }
+            savedWrite("unarchive") { repository.unarchiveUnit(unitId) }
             onComplete()
         }
     }
 
     fun archiveUnits(unitIds: Collection<Long>, onComplete: () -> Unit = {}) {
         viewModelScope.launch {
-            runCatching { repository.archiveUnits(unitIds) }
-                .onFailure { android.util.Log.w("Yadora", "archive failed", it) }
+            savedWrite("archive") { repository.archiveUnits(unitIds) }
             onComplete()
         }
     }
 
     fun unarchiveUnits(unitIds: Collection<Long>, onComplete: () -> Unit = {}) {
         viewModelScope.launch {
-            runCatching { repository.unarchiveUnits(unitIds) }
-                .onFailure { android.util.Log.w("Yadora", "unarchive failed", it) }
+            savedWrite("unarchive") { repository.unarchiveUnits(unitIds) }
             onComplete()
         }
     }
@@ -184,8 +180,7 @@ class LibraryViewModel(private val repository: MedReviewRepository) : ViewModel(
 
     fun softDelete(unitId: Long) {
         viewModelScope.launch {
-            runCatching { repository.softDeleteUnit(unitId) }
-                .onFailure { android.util.Log.w("Yadora", "delete failed", it) }
+            savedWrite("delete") { repository.softDeleteUnit(unitId) }
         }
     }
 
@@ -203,7 +198,7 @@ class LibraryViewModel(private val repository: MedReviewRepository) : ViewModel(
         if (isMerging) return
         isMerging = true
         viewModelScope.launch {
-            val merged = runCatching { repository.mergeUnits(keepId, mergeIds) }.getOrNull()
+            val merged = savedWrite("merge") { repository.mergeUnits(keepId, mergeIds) }.getOrNull()
             isMerging = false
             onResult(merged != null)
         }
@@ -211,8 +206,7 @@ class LibraryViewModel(private val repository: MedReviewRepository) : ViewModel(
 
     fun softDeleteUnits(unitIds: Collection<Long>, onComplete: () -> Unit = {}) {
         viewModelScope.launch {
-            runCatching { repository.softDeleteUnits(unitIds) }
-                .onFailure { android.util.Log.w("Yadora", "batch delete failed", it) }
+            savedWrite("batch delete") { repository.softDeleteUnits(unitIds) }
             onComplete()
         }
     }
@@ -220,8 +214,7 @@ class LibraryViewModel(private val repository: MedReviewRepository) : ViewModel(
     /** [onComplete] runs once the restore is written: the topic notifications and the widget re-read the share then. */
     fun restoreDeleted(unitId: Long, onComplete: () -> Unit = {}) {
         viewModelScope.launch {
-            runCatching { repository.restoreDeletedUnit(unitId) }
-                .onFailure { android.util.Log.w("Yadora", "restore from the trash failed", it) }
+            savedWrite("restore from the trash") { repository.restoreDeletedUnit(unitId) }
             onComplete()
         }
     }
