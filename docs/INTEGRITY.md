@@ -33,41 +33,74 @@ some older records.
 - Restore and delete invalidate the library identity even if the next library reuses the same IDs.
   Model history for a retired set remains available until the library is replaced.
 
-## Restore admission limits
+## Backups and restore
 
-`BackupInput` applies the following limits before the safety copy or the replacement transaction.
-The app reads plain UTF-8 JSON. Each known record and the settings block must have scalar fields.
-Automatic backups and pre-restore safety copies use the same row and text limits. An oversized
-snapshot must leave the previous recovery copy in place. A manual export can still save a complete
-archive. Settings warns that this build cannot restore it and keeps the last successful backup date.
+**Writing is never refused.** An automatic backup, "Back up now", a manual export and the safety copy before a restore
+always hold the whole library, whatever its size. A file this phone could not restore is still a complete backup, and
+restores on a phone with more memory; Settings says so after a manual export. From 2026-12-12 to 2026-12-22 writing
+shared the restore's limits, and those were one fixed number for every phone (96 MiB at two bytes a character, 768 per
+review and 256 per event). By that count a review costs about 2.4 KB, so the learner's own library would have reached
+it at about 40,000 reviews, after one to three years of study, and from then on neither the automatic backup nor the
+safety copy was written and nothing restored.
 
-Read IDs, counts, timestamps, integer settings and the format version as exact JSON integers.
-Equivalent forms such as `20.0` are valid. Reject fractional values, overflow and quoted numbers.
-Reject duplicate keys, repeated sections, invalid references and trailing documents. An event can
-legitimately reference a topic that was permanently purged.
+**A restore replaces the library only at the very end.** In order:
+
+1. The current library is written to `last_before_restore_backup.json.tmp`. If that fails, nothing else happens.
+2. The file is read record by record and validated in full.
+3. The copy from step 1 takes the place of the last safety copy (an atomic move), so a file that turns out to be
+   damaged or too large costs neither the library nor the earlier safety copy.
+4. The database is replaced in one transaction.
+
+The copy comes first so that the current library and the file's are never in memory together.
+
+**Reading is limited by the phone's memory** (`BackupInput.Limits`). A restore may fill a share of the heap Android
+gives the app (`BackupInput.heapBudget`). Each text is charged the way Android stores it, one byte a character for ASCII
+and two for anything else, plus 40; each row its object and its place in the id checks: 480 bytes a topic, 360 a review,
+160 an event, 256 a category or weight set. The few words every review repeats are kept once. There are no limits on row
+counts: the budget covers them.
+
+Measured on 2026-12-22 on an Android 8.0 emulator with the app's memory set to each size (`RestoreMemoryTest`, a generated
+library of nine reviews a topic and two events a review, restored over itself; one run each):
+
+| App memory | Library | File | Outcome | Most memory in use |
+|---:|---:|---:|---|---:|
+| 128 MB | 10,000 reviews | 14 MB | restored in 9 s | 28 MB |
+| 128 MB | 54,000 reviews | 75 MB | restored in 49 s | 127 MB |
+| 128 MB | 56,000 reviews | 78 MB | restored in 77 s, garbage collection forced | 112 MB |
+| 128 MB | 64,000 reviews | 90 MB | refused in 58 s, library unchanged | 115 MB |
+| 256 MB | 100,000 reviews | 140 MB | restored in 93 s | 237 MB |
+| 256 MB | 115,000 reviews | 162 MB | restored in 135 s | 254 MB |
+
+"Most in use" counts garbage not yet collected, except in the row that forces collection: there 112 of 128 MB is what
+the restore really holds, close to the largest file it accepts. The emulator's times say nothing about a phone's. The
+export's own answer ("this phone may not have enough memory to restore it") matched the restore in every row. If memory
+runs out all the same, the restore reports the file as too large and the library is untouched.
+
+Run it on an emulator only; it replaces the library:
+
+```
+adb -s <emulator> shell am instrument -w -e class com.example.RestoreMemoryTest -e reviews 56000 com.yadora.app.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+The other checks:
 
 | Resource | Maximum |
 |---|---:|
 | Input bytes | 512 MiB |
+| Text in one record, as UTF-8 | 1,500,000 bytes |
 | Depth, including skipped fields | 12 |
 | Sections / fields per row / characters per key | 64 / 128 / 128 |
-| Subjects / collections / parameter sets | 4,096 each |
-| Topics / review rows / events | 20,000 / 100,000 / 200,000 |
-| Notes, recall prompt, source or event detail | 131,072 UTF-16 units per field |
-| Other text fields | 16,384 UTF-16 units per field |
-| Weighted aggregate | 96 MiB |
 
-Aggregate admission charges two bytes per UTF-16 unit, plus 256 bytes per category or event,
-896 per topic, 768 per review and 384 per parameter set. The first limit reached ends the import.
-The synthetic two-year round trip includes 2,432 topics, 26,033 reviews and 52,085 events.
-The combined limit can reject a larger legitimate backup. It is a heuristic for retained data,
-not a measured upper bound for runtime memory. Keep the original file on failure.
+The record limit is SQLite's, not the memory's: Android reads rows through a 2 MB window, and a row past it crashes every
+screen that lists topics. The Add and Edit screen refuses to save such a topic, with a message, for the same reason.
 
-Before closing the low-memory validation, record the OS, heap class, peak Java heap and process memory
-during a cold import of the two-year fixture and near-limit generated files on a small physical device.
-Verify source and restored records, settings and the previous safety copy on failed imports. If there
-is insufficient headroom, prefer staging and validating in a temporary database before replacement.
-Do not raise the cap based only on desktop measurements.
+Read IDs, counts, timestamps, integer settings and the format version as exact JSON integers. Equivalent forms such as
+`20.0` are valid. Reject fractional values, overflow and quoted numbers. Reject duplicate keys, repeated sections,
+invalid references and trailing documents. An event can legitimately reference a topic that was permanently purged.
+
+A topic must have at least as many history rows as reviews it counts. Compare with ALL its rows, not only the graded
+ones: until 2026-09-27 a merge added the copies' counts up, first studies included, and a library that still holds such
+a topic must restore.
 
 ## Regression checks
 

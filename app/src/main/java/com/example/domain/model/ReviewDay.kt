@@ -19,11 +19,16 @@ object ReviewDay {
     fun day(millis: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
 
     /**
-     * A first rating describes the original study, not the later day on which the learner opens Today.
-     * Use the recorded study day, clamped to today so a planned/future date cannot become a future review.
+     * The day a FIRST rating starts out with: null is "today", the moment of the rating, and a date only when the learner
+     * SAID the topic was studied on an earlier day, by moving its study date before the day they added it.
+     *
+     * The owner's rule is that a topic counts as studied when it is rated, and the Add screen says so ("the review
+     * schedule counts from that rating"). A study date nobody touched is only the day the topic was ADDED: taking it for
+     * the day of study (2026-12-01 to 12-22) anchored a topic added on Monday and studied on Thursday to Monday, so it
+     * could come straight back as due. The study day stays on the menu either way ([earliestForRating]).
      */
-    fun defaultFirstStudyDate(studiedAt: Long, now: Long, zone: ZoneId): LocalDate =
-        minOf(day(studiedAt, zone), day(now, zone))
+    fun defaultFirstStudyDate(studiedAt: Long, createdAt: Long, now: Long, zone: ZoneId): LocalDate? =
+        day(studiedAt, zone).takeIf { it < day(createdAt, zone) && it < day(now, zone) }
 
     /**
      * The earliest day a NEW rating may claim: the day of the topic's last review, or for a topic never rated the day it

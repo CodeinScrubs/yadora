@@ -548,7 +548,9 @@ studied at least once, unless a share is given):
 
   Thirty units a day cannot cover 2,000 topics, 45 does only with new material protected, and 70 does with new
   material protected at any target, or reviews first at 0.85–0.90; at 0.95 with reviews first a fifth of the syllabus
-  is never studied (77.2%), so even with 70 units a higher target is not free. The assumed first-study cost is three units. Measured costs could be different.
+  is never studied (77.2%), so even with 70 units a higher target is not free. What a unit is in hours depends on the
+  learner, and nothing here measured it. As arithmetic only: at 10–15 minutes a review, seven hours of study is 28–42
+  units, and 70 units in seven hours needs about six minutes a review. The assumed first-study cost is three units.
   To assess feasibility, analyse daily backlog alongside the distribution of opt-in estimates and their
   missingness. See `DAILY_SNAPSHOT` and `studyMinutesCensored` in the research export.
 - **How many passes the default gives.** A topic studied now and reviewed on schedule until an exam 365 days later

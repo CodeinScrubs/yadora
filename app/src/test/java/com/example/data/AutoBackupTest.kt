@@ -46,30 +46,52 @@ class AutoBackupTest {
         assertEquals("only yesterday's good backup remains", listOf("yadora_backup_2026-09-23_213000_$owner.json"), f.names())
     }
 
-    @Test fun `restore limits block rotation even when a new backup has the same date`() = runBlocking {
+    @Test fun `a backup that fails leaves the same day's earlier one in place`() = runBlocking {
         val f = folder()
         val old = AutoBackup.writeInto(f, owner, t0, 1) { it.write("previous".toByteArray()) }
         assertTrue(old is AutoBackup.Outcome.Written)
-        val outcome = AutoBackup.writeInto(f, owner, t0.plusHours(1), 1) { out ->
-            out.write(1)
-            BackupInput.Limits().rows("reviewLogs", 100_001)
-        }
-        assertEquals(AutoBackup.Outcome.Failed(BackupInput.LIMIT_MESSAGE), outcome)
+        val outcome = AutoBackup.writeInto(f, owner, t0.plusHours(1), 1) { out -> out.write(1); throw java.io.IOException("full") }
+        assertEquals(AutoBackup.Outcome.Failed("full"), outcome)
         assertEquals(listOf(AutoBackup.fileName(t0, owner)), f.names())
         assertEquals("previous", f.dir.resolve(f.names().single()).readText())
     }
 
-    @Test fun `combined restore budget counts rows and strings even below individual limits`() {
-        val strict = BackupInput.Limits()
-        strict.rows("reviewLogs", 100_000)
-        strict.rows("eventLogs", 90_000)
-        val error = runCatching { repeat(5) { strict.text("notes", "a".repeat(131_072)) } }.exceptionOrNull()
-        assertTrue(error is BackupInput.Limit)
-        val manual = BackupInput.Limits(archive = true)
-        manual.rows("studyUnits", 20_000)
-        assertTrue(manual.withinLimits)
-        manual.rows("studyUnits", 20_001, added = 1)
-        assertFalse(manual.withinLimits)
+    /**
+     * What a review leaves in a backup: its row and two events, the forecast (up to ~520 ASCII characters) and the
+     * action beside it (~20). The budget of 2026-12-12 ran out at about 40,000 of them, two years at the default daily
+     * limit, whatever the phone. A phone that gives an app 256 MB must hold several times that.
+     */
+    @Test fun `years of heavy study fit the restore budget of an ordinary phone`() {
+        fun reviewsThatFit(maxMemory: Long): Int {
+            val limits = BackupInput.Limits(BackupInput.heapBudget(maxMemory), enforce = false)
+            limits.rows("studyUnits", 6_000)
+            repeat(6_000) { limits.text("یادداشت ".repeat(40)) }
+            val forecast = "x".repeat(460)
+            var n = 0
+            while (true) {
+                limits.rows("reviewLogs", 1); limits.rows("eventLogs", 2); limits.text(forecast); limits.text("rating=Good session=PLAN")
+                if (!limits.withinLimits) return n
+                n++
+            }
+        }
+        val ordinary = reviewsThatFit(256L * 1024 * 1024)
+        assertTrue("a 256 MB phone restores $ordinary reviews", ordinary >= 100_000)
+        val small = reviewsThatFit(128L * 1024 * 1024)
+        assertTrue("a 128 MB phone restores $small reviews", small in 45_000 until ordinary)
+    }
+
+    @Test fun `the budget counts rows and text, and a record too large for the database is refused`() {
+        val limits = BackupInput.Limits(budget = 10_000)
+        limits.rows("studyUnits", 1)
+        limits.text("a".repeat(8_000))
+        assertTrue(limits.withinLimits)
+        assertTrue("Persian text takes two bytes a character", runCatching { limits.text("ی".repeat(1_000)) }.exceptionOrNull() is BackupInput.Limit)
+        assertFalse(limits.withinLimits)
+
+        assertEquals(1L + 2 + 3 + 4, BackupInput.utf8Size("aی…😀"))
+        assertEquals("aی…😀".toByteArray().size.toLong(), BackupInput.utf8Size("aی…😀"))
+        BackupInput.Limits().recordText(BackupInput.MAX_RECORD_TEXT_BYTES.toLong())
+        assertTrue(runCatching { BackupInput.Limits().recordText(BackupInput.MAX_RECORD_TEXT_BYTES + 1L) }.exceptionOrNull() is BackupInput.Limit)
     }
 
     @Test fun `an empty library is never backed up, so old backups are never rotated out by empty ones`() = runBlocking {

@@ -48,13 +48,18 @@ class ReviewDayTest {
         assertEquals(LocalDate.of(2026, 10, 9), ReviewDay.earliestForRating(null, at(tehran, 2026, 10, 20, 9), now, tehran))
     }
 
-    @Test fun `a first rating defaults to the recorded study day even when entered later`() {
+    @Test fun `a first rating counts from now unless the learner back-dated the study`() {
         val now = at(tehran, 2026, 10, 9, 12)
-        val studiedAt = at(tehran, 2026, 9, 12, 9)
-        assertEquals(LocalDate.of(2026, 9, 12), ReviewDay.defaultFirstStudyDate(studiedAt, now, tehran))
-        // A planned study date must not make the first rating appear to happen in the future.
-        val futureStudy = at(tehran, 2026, 10, 20, 9)
-        assertEquals(LocalDate.of(2026, 10, 9), ReviewDay.defaultFirstStudyDate(futureStudy, now, tehran))
+        val added = at(tehran, 2026, 10, 5, 18)
+        // Added on the 5th with the study date left alone, rated on the 9th: the rating is when it counts as studied.
+        assertNull(ReviewDay.defaultFirstStudyDate(added, added, now, tehran))
+        // Added on the 5th and marked as studied on 12 September: the learner said so, so that day is offered.
+        assertEquals(LocalDate.of(2026, 9, 12), ReviewDay.defaultFirstStudyDate(at(tehran, 2026, 9, 12, 9), added, now, tehran))
+        // Planned for a later day, whether that day has come or not: rated when it was studied.
+        assertNull(ReviewDay.defaultFirstStudyDate(at(tehran, 2026, 10, 7, 9), added, now, tehran))
+        assertNull(ReviewDay.defaultFirstStudyDate(at(tehran, 2026, 10, 20, 9), added, now, tehran))
+        // An earlier HOUR of the day it was added is not an earlier day.
+        assertNull(ReviewDay.defaultFirstStudyDate(at(tehran, 2026, 10, 5, 8), added, now, tehran))
     }
 
     @Test fun `a correction keeps the review's own hour and stays strictly between its neighbours`() {

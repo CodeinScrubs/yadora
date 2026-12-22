@@ -52,14 +52,12 @@ object BackupManager {
      * The backup, written straight to [out] as compact JSON, one record at a time ([JsonStreams]): memory stays
      * the size of the entities however long the history. Same fields as ever, so every older build's restore
      * reads it. The caller owns and closes [out].
+     *
+     * Always writes the whole library, whatever its size ([BackupInput] says why). Returns whether THIS phone could
+     * restore the file it wrote, so that a manual export can say so.
      */
-    suspend fun writeBackup(context: Context, out: java.io.OutputStream) {
-        writeSnapshot(context, out, BackupInput.Limits())
-    }
-
-    /** Always let the user keep a complete manual copy. False means this build cannot import its size. */
-    internal suspend fun writeManualBackup(context: Context, out: java.io.OutputStream): Boolean {
-        val limits = BackupInput.Limits(archive = true)
+    suspend fun writeBackup(context: Context, out: java.io.OutputStream): Boolean {
+        val limits = BackupInput.Limits(enforce = false)
         writeSnapshot(context, out, limits)
         return limits.withinLimits
     }
@@ -87,22 +85,21 @@ object BackupManager {
             events = db.eventLogDao().getAll()
         }
 
+        // What reading this file back would hold: the same charges as the restore's, for the texts that vary.
         limits.rows("subjects", subjects.size)
         limits.rows("systems", systems.size)
         limits.rows("studyUnits", units.size)
         limits.rows("reviewLogs", logs.size)
         limits.rows("memoryParameterSets", parameterSets.size)
         limits.rows("eventLogs", events.size)
-
-        // Intercept just the String overload. All numeric and Boolean overloads are JsonStreams.field.
-        fun android.util.JsonWriter.field(name: String, value: String?): android.util.JsonWriter {
-            limits.text(name, value)
-            name(name)
-            if (value == null) nullValue() else value(value)
-            return this
+        for (u in units) {
+            val texts = listOfNotNull(u.title, u.recallPrompt, u.notes, u.source, u.keyPoints)
+            texts.forEach(limits::text)
+            limits.recordText(texts.sumOf(BackupInput::utf8Size))
         }
+        for (e in events) e.detail?.let(limits::text)
 
-        val w = android.util.JsonWriter(java.io.OutputStreamWriter(java.io.BufferedOutputStream(out), Charsets.UTF_8))
+        val w = JsonStreams.writer(out)
         w.beginObject()
         w.field("backupVersion", BACKUP_VERSION)
         w.field("exportedAt", System.currentTimeMillis())
@@ -218,9 +215,11 @@ object BackupManager {
     /**
      * Replace ALL data with the backup read from [input]. Returns the number of study units restored.
      *
-     * The file is read record by record straight into entities ([JsonStreams]) and validated in full BEFORE
-     * anything current is touched. Only then is a safety copy of the current data written, and the
-     * database replaced in one transaction. The caller owns and closes [input].
+     * A copy of the current data is written aside first. The file is then read record by record straight into entities
+     * ([JsonStreams]) and validated in full BEFORE anything current is touched. Only then does the copy take the place
+     * of the last safety copy, and the database is replaced in one transaction. In this order the current library and
+     * the file's are never in memory together, which halves what restoring over a long history needs. The caller owns
+     * and closes [input].
      */
     /** The picked file could not be opened at all: a revoked permission or a provider that is gone, not a bad backup. */
     class UnreadableFile(cause: Throwable?) : java.io.IOException("Could not open the chosen file", cause)
@@ -247,6 +246,39 @@ object BackupManager {
         } ?: throw UnreadableFile(null)
 
     suspend fun restoreFromStream(context: Context, input: java.io.InputStream): Int {
+        // Safety net: restore is all-or-nothing, so before touching anything, snapshot the CURRENT data to a private
+        // file. If the user imports the wrong backup, their real data is still recoverable from
+        // files/last_before_restore_backup.json. ABORT the restore if the copy can't be created (e.g. storage full):
+        // destroying the only copy of the user's data without a recovery net is never acceptable. Temp + rename, so
+        // neither a crash mid-write nor a file that turns out to be damaged ever costs the last good safety copy.
+        val safetyCopy = context.filesDir.resolve("last_before_restore_backup.json.tmp")
+        try {
+            try {
+                safetyCopy.outputStream().use { writeBackup(context, it) }
+                check(safetyCopy.length() > 0L) { "Safety copy could not be written" }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw NotRestored(e)
+            }
+            return readAndReplace(context, input, safetyCopy)
+        } catch (e: OutOfMemoryError) {
+            // The budget (BackupInput) should refuse such a file first. Nothing was replaced: that is one transaction,
+            // rolled back if memory runs out inside it.
+            android.util.Log.w("Yadora", "restore ran out of memory", e)
+            throw BackupInput.Limit()
+        } finally {
+            runCatching { safetyCopy.delete() } // already gone once it has become the safety copy
+        }
+    }
+
+    /** Sorts [ids] in place: a set of boxed ids for a long history costs several times the memory. */
+    private fun allDistinct(ids: LongArray): Boolean {
+        ids.sort()
+        return (1 until ids.size).none { ids[it] == ids[it - 1] }
+    }
+
+    private suspend fun readAndReplace(context: Context, input: java.io.InputStream, safetyCopy: java.io.File): Int {
         val db = (context.applicationContext as MedReviewApplication).database
 
         // Strict validation: a damaged backup must ABORT the restore, not be silently coerced into
@@ -511,61 +543,40 @@ object BackupManager {
         // let a file with one topic's reviews cut out restore that topic claiming four reviews and holding none
         // (an outside emulator audit, 2026-09-30). Topics in the trash are left out: copies a merge absorbed before
         // 2026-08-06 kept their counts while their reviews moved to the survivor.
-        // Later FIRST_STUDY rows after a merge are exposures, not additional graded reviews.
-        val firstSaved = HashMap<Long, ReviewLogEntity>()
-        val otherGrades = HashMap<Long, Int>()
-        for (log in logs) {
-            val first = firstSaved[log.studyUnitId]
-            if (first == null || log.id < first.id) firstSaved[log.studyUnitId] = log
-            if (log.logType != "FIRST_STUDY") {
-                otherGrades[log.studyUnitId] = (otherGrades[log.studyUnitId] ?: 0) + 1
-            }
-        }
+        // A topic holding FEWER rows than it counts reviews has lost some. The count is compared with ALL its rows, a
+        // merged copy's first study included: until 2026-09-27 a merge added the copies' counts up, so a topic merged by
+        // such a build honestly counts one review per row, and comparing it with the graded rows alone (from 2026-12-12)
+        // refused the whole backup of a library that held one.
+        val rows = HashMap<Long, Int>()
+        for (log in logs) rows[log.studyUnitId] = (rows[log.studyUnitId] ?: 0) + 1
         units.forEachIndexed { i, u ->
-            val first = firstSaved[u.id]
-            require(u.reviewCount == 0 || u.deletedAt != null || first != null) {
+            val history = rows[u.id] ?: 0
+            require(u.reviewCount == 0 || u.deletedAt != null || history > 0) {
                 "Damaged backup: topic ${i + 1} was reviewed, but the file has no review history for it"
             }
-            if (fileVersion >= 10 && u.deletedAt == null) {
-                val gradedRows = (otherGrades[u.id] ?: 0) + if (first?.logType == "FIRST_STUDY") 1 else 0
-                require(gradedRows >= u.reviewCount) {
-                    "Damaged backup: topic ${i + 1} has fewer graded reviews than its saved count"
-                }
+            require(fileVersion < 10 || u.deletedAt != null || history >= u.reviewCount) {
+                "Damaged backup: topic ${i + 1} has fewer reviews than its saved count"
             }
         }
         // REPLACE-by-id semantics in the restore rely on log ids being unique within the file.
-        require(logs.map { it.id }.toSet().size == logs.size) { "Damaged backup: duplicate review-log ids" }
+        require(allDistinct(LongArray(logs.size) { logs[it].id })) { "Damaged backup: duplicate review-log ids" }
         require(logs.all { it.id > 0 }) { "Damaged backup: review log with invalid id" }
         // Events may refer to a purged topic, so their own ids must be unique but unitId may be historical.
-        val eventIds = HashSet<Long>()
-        require(events.all { it.id > 0 && eventIds.add(it.id) }) { "Damaged backup: duplicate or invalid event ids" }
+        require(events.all { it.id > 0 } && allDistinct(LongArray(events.size) { events[it].id })) {
+            "Damaged backup: duplicate or invalid event ids"
+        }
         // A new phone must not allocate ids that retained events still refer to after a permanent purge.
         // Compute/validate the reservation BEFORE writing the safety copy or replacing any current data.
-        val identityFloors = BackupIdentity.floors(units.map { it.id }, logs.map { it.id }, events)
+        val identityFloors = BackupIdentity.floors(unitIds, logs.asSequence().map { it.id }.asIterable(), events)
 
-        // Safety net: restore is all-or-nothing, so before touching anything, snapshot the CURRENT
-        // data to a private file. If the user imports the wrong backup, their real data is still
-        // recoverable from files/last_before_restore_backup.json.
-        // ABORT restore if the safety copy can't be created (e.g. storage full): destroying the
-        // only copy of the user's data without a recovery net is never acceptable. Temp + rename so
-        // a crash mid-write can't leave a truncated safety file that LOOKS valid. Streamed to disk,
-        // like every backup, so a long history cannot run the restore out of memory here.
-        val tmp = context.filesDir.resolve("last_before_restore_backup.json.tmp")
+        // The file is valid: the copy of the current data written before it was read becomes the safety copy.
         try {
-            tmp.outputStream().use { writeBackup(context, it) }
-            check(tmp.length() > 0L) { "Safety copy could not be written" }
-            val dest = context.filesDir.resolve("last_before_restore_backup.json")
             java.nio.file.Files.move(
-                tmp.toPath(), dest.toPath(),
+                safetyCopy.toPath(), context.filesDir.resolve("last_before_restore_backup.json").toPath(),
                 java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
             )
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
         } catch (e: Exception) {
             throw NotRestored(e)
-        } finally {
-            // Remove an incomplete file without disturbing the last good recovery copy.
-            runCatching { tmp.delete() }
         }
 
         try { db.withTransaction {
@@ -615,9 +626,11 @@ object BackupManager {
             val e = sp.edit()
             // The v10 writer emits only explicit preferences. Omitted portable keys must return to their defaults.
             // Older formats may never have supported a key. Preserve their existing overlay behavior.
+            // The research id is not a setting with a default: it is made at the first export, so a backup from before
+            // that has none. Dropping this phone's id for such a file would count one pilot participant as two.
             if (fileVersion >= 10) {
                 val portableKeys = SETTINGS_STRING_KEYS + SETTINGS_BOOL_KEYS + SETTINGS_FLOAT_KEYS + SETTINGS_INT_KEYS + SETTINGS_LONG_KEYS
-                portableKeys.filterNot(s::has).forEach { key -> e.remove(key) }
+                portableKeys.filterNot { s.has(it) || it == ResearchId.PREF_KEY }.forEach { key -> e.remove(key) }
             }
             SETTINGS_STRING_KEYS.forEach { k -> if (s.has(k)) e.putString(k, s.optString(k)) }
             SETTINGS_BOOL_KEYS.forEach { k -> if (s.has(k)) e.putBoolean(k, s.optBoolean(k)) }
