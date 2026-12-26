@@ -90,25 +90,8 @@ class TodayViewModel(private val repository: MedReviewRepository) : ViewModel() 
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
-    // Room flows only emit on DATABASE changes — if the app sits open across midnight untouched,
-    // yesterday's classification would stick. This ticker re-emits when the local DATE changes, checked each minute, so
-    // Due/Overdue/Upcoming reclassify from time passing alone. Checked by the minute, not timed to the next midnight: a
-    // time-zone change (a trip with the app open) moves midnight, and the old zone's midnight could be most of a day away
-    // (a production review, 2026-10-10).
-    private val dayTick = kotlinx.coroutines.flow.flow {
-        var shown: java.time.LocalDate? = null
-        while (true) {
-            val today = java.time.LocalDate.now(java.time.ZoneId.systemDefault())
-            if (today != shown) {
-                shown = today
-                emit(Unit)
-            }
-            kotlinx.coroutines.delay(60_000L - System.currentTimeMillis() % 60_000L)
-        }
-    }
-
-    /** One midnight timer for the whole screen, shared by everything that depends on the date. */
-    private val sharedDayTick = dayTick.shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
+    /** One midnight timer for the whole screen, shared by everything that depends on the date ([com.example.ui.dayTicks]). */
+    private val sharedDayTick = com.example.ui.dayTicks().shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
     /**
      * The active topics, read ONCE per database change (or midnight) and shared by every list below. Each list

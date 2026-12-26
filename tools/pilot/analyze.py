@@ -136,6 +136,74 @@ def _whole(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+# What a log's fields must be when the file has them. A null, a text or an unknown answer in one participant's file used
+# to stop the whole batch part-way (an outside audit, 2026-12-27).
+LOG_NUMBERS = ("previousIntervalDays", "nextIntervalDays", "elapsedDays", "retrievabilityAtReview", "calibrationScaleAtReview",
+               "desiredRetentionAtReview")
+LOG_WHOLE = ("parameterSetId", "questionsCorrect", "questionsTotal", "loggedAt", "wasImportantAtReview", "deferralsBeforeThisReview")
+LOG_TEXTS = ("logType", "understandingRating", "schedulerVersion", "schedulerPolicyVersion")
+KNOWN_RATINGS = ("Forgot", "Hard", "Good", "Easy")
+KNOWN_SCHEDULERS = ("FSRS-6", "FSRS-5", "")   # "" = logged before the model was recorded
+KNOWN_LOG_TYPES = ("RECALL", "FIRST_STUDY", "UNKNOWN")
+
+
+def _number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def log_problem(log: dict) -> Optional[str]:
+    """Why one review log cannot be read, naming the field but not what is in it."""
+    for keys, ok, what in ((LOG_NUMBERS, _number, "a number"), (LOG_WHOLE, _whole, "a whole number"),
+                           (LOG_TEXTS, lambda v: isinstance(v, str), "text")):
+        for key in keys:
+            if key in log and not ok(log[key]):
+                return f"{key} is not {what}"
+    if log["memoryRating"] not in KNOWN_RATINGS:
+        return "memoryRating is not one of the four answers"
+    methods = log.get("reviewMethods")
+    if methods is not None and not isinstance(methods, str) and not (
+            isinstance(methods, list) and all(isinstance(m, str) for m in methods)):
+        return "reviewMethods is not a list of names"
+    if log.get("sessionKind") is not None and not isinstance(log["sessionKind"], str):
+        return "sessionKind is not text"
+    return None
+
+
+def structure_problems(d: dict) -> List[str]:
+    """Is the file whole? Counted against D1. The replay judges only the logs it is given, so a file that had lost most of
+    its records, held one id twice, or named a scheduler nobody wrote still read "0 mismatches, OK" (an outside audit,
+    2026-12-27). A repeated id or a log without its topic is not something the app can write."""
+    out = []
+    logs, units = d["reviewLogs"], d["studyUnits"]
+    for what, ids in (("review log", [l["id"] for l in logs]), ("topic", [u["id"] for u in units])):
+        twice = sorted(i for i, n in Counter(ids).items() if n > 1)
+        if twice:
+            out.append(f"{len(twice)} {what} id(s) appear more than once (first: {twice[0]})")
+        if any(i <= 0 for i in ids):
+            out.append(f"a {what} id is not positive")
+    known = {u["id"] for u in units}
+    orphans = [l["id"] for l in logs if l["studyUnitId"] not in known]
+    if orphans:
+        out.append(f"{len(orphans)} review log(s) name a topic the file does not hold (first: log {orphans[0]})")
+    for key, allowed, what in (("schedulerVersion", KNOWN_SCHEDULERS, "scheduler"), ("logType", KNOWN_LOG_TYPES, "kind")):
+        odd = [l["id"] for l in logs if l.get(key, "") not in allowed and key in l]
+        if odd:
+            out.append(f"{len(odd)} review log(s) carry an unknown {what} (first: log {odd[0]})")
+    sets = set(weight_sets(d))
+    unknown_set = [l["id"] for l in logs if l.get("schedulerVersion") == "FSRS-6" and l.get("parameterSetId", 0) not in sets]
+    if unknown_set:
+        out.append(f"{len(unknown_set)} review log(s) name a weight set the file does not hold (first: log {unknown_set[0]})")
+    check = d.get("consistency")
+    if isinstance(check, dict):
+        # The app counts what it wrote after writing it.
+        for key, n, what in (("checkedLogs", len(logs), "review logs"), ("checkedUnits", len(units), "topics")):
+            if _whole(check.get(key)) and check[key] != n:
+                out.append(f"the app wrote {check[key]} {what}, the file holds {n}")
+    elif d.get("exportVersion", 0) >= 15:
+        out.append("the app's own consistency check is missing")
+    return out
+
+
 def export_problem(d: dict) -> Optional[str]:
     """Why a parsed export cannot be analysed, or None. One malformed file used to stop the whole batch with a
     TypeError (an outside audit, 2026-10-03: exportVersion "12" as text, reviewLogs or studyUnits null); now it is
@@ -155,9 +223,18 @@ def export_problem(d: dict) -> Optional[str]:
     for u in d["studyUnits"]:
         if not _whole(u.get("id")):
             return "a topic has no whole-number id"
+        for key in ("studiedAt", "nextReviewAt"):
+            if u.get(key) is not None and not _whole(u[key]):
+                return f"topic {u['id']}: {key} is not a whole number"
+    for s in d.get("memoryParameterSets") or []:
+        if not _whole(s.get("id")) or not isinstance(s.get("weights"), list) or not all(_number(w) for w in s["weights"]):
+            return "a weight set has no whole-number id, or a weight that is not a number"
     for log in d["reviewLogs"]:
         if not all(_whole(log.get(k)) for k in ("id", "studyUnitId", "reviewedAt")) or not isinstance(log.get("memoryRating"), str):
             return "a review log lacks a whole-number id, topic or time, or a rating"
+        problem = log_problem(log)
+        if problem:
+            return f"review log {log['id']}: {problem}"
         minutes = log.get("studyMinutes")
         if minutes is not None and (not _whole(minutes) or not (minutes == -1 or 1 <= minutes <= 1440)):
             return "studyMinutes must be -1 or a whole number in 1..1440"
@@ -271,6 +348,8 @@ class Row:
     stability_before: Optional[float] = None
     difficulty_before: Optional[float] = None
     stability_after: Optional[float] = None
+    moved: bool = False        # the learner had set the date it was due on, so its lateness is not the schedule's
+    same_day_save: Optional[bool] = None   # saved on the day it says it happened; None = not recorded (before v16)
     recomputed: bool = False   # its prediction was recomputed by a rating correction, not made at the review
     mismatch: List[str] = field(default_factory=list)
 
@@ -416,26 +495,39 @@ def corrections(d: dict) -> Dict[int, List[Tuple[int, int, Optional[int], bool]]
     (export v16) moves a review to another day, which recomputes that review's own prediction as well. A merge moves the
     corrected topic's logs to the survivor while the event keeps the old id, so each correction also applies to the
     topics MERGE events moved its logs to (a production review, 2026-10-10; on the survivor that can leave out a few of
-    its own true predictions, never count a recomputed one). The app applies the same rule (RecomputedPredictions)."""
-    survivor: Dict[int, int] = {}
-    for e in d.get("eventLogs") or []:
+    its own true predictions, never count a recomputed one), and only the merges saved after it: a copy merged, restored
+    from the trash and corrected then has a history of its own (an outside audit, 2026-12-27). The app applies the same
+    rule (RecomputedPredictions)."""
+    events = saved_order(d)
+    merges: List[Tuple[int, int, int]] = []   # (position, absorbed copy, survivor)
+    for i, e in enumerate(events):
         if e.get("type") == "MERGE" and e.get("unitId") is not None:
             for part in str(e.get("detail") or "").split(","):
                 if part.strip().lstrip("-").isdigit() and int(part) != int(e["unitId"]):
-                    survivor[int(part)] = int(e["unitId"])
+                    merges.append((i, int(part), int(e["unitId"])))
     out: Dict[int, List[Tuple[int, int, Optional[int], bool]]] = defaultdict(list)
-    for e in d.get("eventLogs") or []:
+    for i, e in enumerate(events):
         if e.get("type") in CORRECTION_EVENTS and e.get("unitId") is not None:
             kv = parse_detail(e.get("detail"))
             log_id = as_int(kv.get("log"))
             if log_id is not None:
                 fix = (log_id, int(e.get("at") or 0), as_int(kv.get("upto")), e.get("type") == "REVIEW_DATE_CORRECTED")
-                owner, seen = int(e["unitId"]), set()
-                while owner is not None and owner not in seen:
-                    seen.add(owner)
+                owner = int(e["unitId"])
+                owners = {owner}
+                for at, copy, survivor in merges:
+                    # The logs leave with the first merge: a copy restored afterwards takes none of them further.
+                    if at > i and copy == owner:
+                        owner = survivor
+                        owners.add(owner)
+                for owner in owners:
                     out[owner].append(fix)
-                    owner = survivor.get(owner)
     return out
+
+
+def saved_order(d: dict) -> List[dict]:
+    """The events in the order they were saved: by id (export v18+), else as the file lists them (by time)."""
+    events = d.get("eventLogs") or []
+    return sorted(events, key=lambda e: e["id"]) if events and all(_whole(e.get("id")) for e in events) else events
 
 
 def recomputed_by(log: dict, fixes: List[Tuple[int, int, Optional[int], bool]]) -> bool:
@@ -485,6 +577,13 @@ def review_time(d: dict) -> dict:
                 with_save_time=len(saved), saved_later=len(later), date_corrections=moved)
 
 
+def saved_that_day(log: dict, zone_at) -> Optional[bool]:
+    logged = as_int(log.get("loggedAt"))
+    if logged is None or logged <= 0:
+        return None
+    return local_day(logged, zone_at(logged)) == local_day(int(log["reviewedAt"]), zone_at(int(log["reviewedAt"])))
+
+
 def important_at_review(log: dict, unit: dict) -> bool:
     """Whether the review was scheduled as Important: its own wasImportantAtReview (1 or 0; -1 = not recorded, older
     logs), as the app's replay reads it, else the topic's flag now."""
@@ -500,6 +599,7 @@ def merged_units(d: dict) -> set:
 
 
 LATE_REMINDER_S = 600  # a reminder more than 10 minutes after its time is late (D11)
+D4_MIN_EVIDENCE = 100  # evidence reviews a learner needs before D4 counts them
 D11_MIN_DAYS = 14  # days of reminder data a phone needs before D11 judges it
 # reminderHealth values that stop or delay reminders, as the export reads them
 HEALTH_PROBLEMS = (
@@ -590,7 +690,13 @@ def reminder_delivery(d: dict, tz, exported_at: int) -> dict:
     switched = any(e.get("type") in ("REMINDERS_ON", "REMINDERS_OFF") for e in events)
     if not switched and (d.get("settings") or {}).get("dailyReminderEnabled") is False:
         return out
-    fire_days = {local_day(f["at"], tz) for f in fires}
+    # An alarm that fired but whose reminder Android refused (notifications or the channel switched off, outcome
+    # not_posted) delivered nothing: such a day counts as missed unless another reminder that day was posted (an outside
+    # audit, 2026-12-27: sixteen days of refused posts read as OK).
+    by_day: Dict[dt.date, set] = defaultdict(set)
+    for f in fires:
+        by_day[local_day(f["at"], tz)].add(f["outcome"])
+    fire_days = {day for day, outcomes in by_day.items() if "not_posted" not in outcomes or "posted" in outcomes}
     day, export_day = window_start, local_day(exported_at, tz)
     observed = []
     while day < export_day:  # the export day itself is not over yet
@@ -819,6 +925,24 @@ def effective_due_dates(logs: List[dict]) -> List[Optional[int]]:
     return out
 
 
+def issued_due(d: dict) -> Dict[int, Tuple[Optional[int], bool]]:
+    """Per log with one forecast (REVIEW_FORECAST, export v15+): the date the topic was really due when it was reviewed, and
+    whether the learner had set that date themselves ("Not today", an edit). The app stored it at the review, so nothing
+    has to be rebuilt: the rebuilt date missed an edited date, a correction made later and a merge."""
+    out: Dict[int, Tuple[Optional[int], bool]] = {}
+    seen: Counter = Counter()
+    for e in d.get("eventLogs") or []:
+        if e.get("type") != "REVIEW_FORECAST":
+            continue
+        kv = parse_detail(e.get("detail"))
+        log_id, due, moved = as_int(kv.get("log")), as_int(kv.get("effectiveDue")), as_int(kv.get("deferredUntil"))
+        if log_id is None or due is None or due <= 0 or moved is None:
+            continue
+        seen[log_id] += 1
+        out[log_id] = (due, moved != -1)
+    return {k: v for k, v in out.items() if seen[k] == 1}
+
+
 def build_rows(e: Export) -> Tuple[List[Row], List[dict]]:
     d = e.data
     subjects = {str(k): v for k, v in (d.get("subjects") or {}).items()}
@@ -828,6 +952,7 @@ def build_rows(e: Export) -> Tuple[List[Row], List[dict]]:
     merged = merged_units(d)
     fixed = corrections(d)
     zone_at = zone_lookup(d, e.tz)
+    issued = issued_due(d)
     by_unit: Dict[int, List[dict]] = defaultdict(list)
     for log in d["reviewLogs"]:
         by_unit[int(log["studyUnitId"])].append(log)
@@ -844,6 +969,7 @@ def build_rows(e: Export) -> Tuple[List[Row], List[dict]]:
         lapses = 0
         effective_due = effective_due_dates(logs)
         for i, log in enumerate(logs):
+            due, moved = issued.get(int(log["id"]), (effective_due[i], int(log.get("deferralsBeforeThisReview", 0) or 0) > 0))
             sid = int(log.get("parameterSetId", 0))
             rp = replays.get(sid, [None] * len(logs))[i]
             log_type = log.get("logType", "UNKNOWN")
@@ -870,8 +996,9 @@ def build_rows(e: Export) -> Tuple[List[Row], List[dict]]:
                 replayed_interval=None,
                 previous_interval=float(log.get("previousIntervalDays", 0)),
                 days_late=log.get("daysLate"),
-                days_late_effective=(None if effective_due[i] is None or int(log.get("deferralsBeforeThisReview", 0) or 0) > 0
-                                     else (int(log["reviewedAt"]) - effective_due[i]) / DAY_MS),
+                days_late_effective=None if due is None or moved else (int(log["reviewedAt"]) - due) / DAY_MS,
+                moved=moved,
+                same_day_save=saved_that_day(log, zone_at),
                 deferrals=int(log.get("deferralsBeforeThisReview", 0) or 0),
                 first_grade=first_grade,
                 subject=subjects.get(str(unit.get("subjectId")), "") if unit.get("subjectId") is not None else "",
@@ -1274,10 +1401,14 @@ def first_rating_value(firsts: List["Row"]) -> dict:
 
 def split_review_ids(exports: List[Export], frac=0.75) -> Dict[str, int]:
     """Per participant: saved review ids at or after this boundary are held out.
-    Wall time can run backwards; the fit must never train on a later saved review to predict an earlier one."""
+    Wall time can run backwards; the fit must never train on a later saved review to predict an earlier one.
+    Counted over the reviews the fit scores (not a merged topic's, not a second look the same day): a learner whose last
+    quarter was all of those kinds trained the fit and tested nothing (an outside audit, 2026-12-27)."""
     cut = {}
     for e in exports:
-        ts = sorted(int(l["id"]) for l in e.data["reviewLogs"] if l.get("logType") == "RECALL")
+        merged = merged_units(e.data)
+        ts = sorted(int(l["id"]) for l in e.data["reviewLogs"] if l.get("logType") == "RECALL"
+                    and int(l["studyUnitId"]) not in merged and float(l.get("elapsedDays", 1)) >= 1)
         if ts:
             cut[e.participant] = ts[min(int(len(ts) * frac), len(ts) - 1)]
     return cut
@@ -1377,7 +1508,9 @@ def pooled_fit(exports: List[Export], min_train=300) -> dict:
     hist = [(p, u, l, un, tz, cuts.get(p, 1 << 62)) for p, u, l, un, tz in histories(exports)]
     base = list(ym.DEFAULT_WEIGHTS)
     train0, test0, who = predictions(hist, tuple(base))
-    result = dict(train_reviews=len(train0), test_reviews=len(test0), fitted=False, validation_order="saved_review_id")
+    held_out = Counter(who)
+    result = dict(train_reviews=len(train0), test_reviews=len(test0), fitted=False, validation_order="saved_review_id",
+                  test_by_participant={e.participant: held_out.get(e.participant, 0) for e in exports})
     if len(train0) < min_train or len(test0) < 50:
         result["reason"] = f"needs >= {min_train} training and 50 held-out recall reviews"
         return result
@@ -1513,6 +1646,7 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
         d = e.data
         settings = d.get("settings") or {}
         issues = (d.get("consistency") or {}).get("issues") or []
+        structure = structure_problems(d)
         ts = [r.at for r in rows]
         span = (local_day(max(ts), e.tz) - local_day(min(ts), e.tz)).days + 1 if ts else 0
         active_days = len({r.local.date() for r in rows})
@@ -1520,6 +1654,10 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
         active_units = [u for u in units if not u.get("archived") and u.get("deletedAt") is None]
         overdue = [u for u in active_units if int(u.get("nextReviewAt", 0)) < export_day.timestamp() * 1000]
         overdue7 = [u for u in overdue if int(u["nextReviewAt"]) < export_day.timestamp() * 1000 - 7 * DAY_MS]
+        # Rated topics still waiting more than 3 days after a date the learner did not set: late reviews that have not
+        # happened yet (D8).
+        waiting = sum(1 for u in active_units if (u.get("reviewCount") or 0) > 0 and u.get("deferredUntil") is None
+                      and e.exported_at - int(u.get("nextReviewAt") or e.exported_at) > 3 * DAY_MS)
         events = Counter(ev.get("type") for ev in d.get("eventLogs") or [])
         rd = reminder_delivery(d, e.tz, e.exported_at)
         summary.setdefault("reminders", {})[e.participant] = rd
@@ -1541,6 +1679,7 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
             first_studies=sum(1 for r in rows if r.log_type == "FIRST_STUDY"),
             recalls=sum(1 for r in rows if r.is_recall), span_days=span, active_days=active_days,
             overdue_at_export=len(overdue), overdue_7d_at_export=len(overdue7),
+            waiting_3d_at_export=waiting, structure_problems=structure,
             consistency_issues=len(issues), issue_kinds=dict(Counter(i.get("kind") for i in issues)),
             events=dict(events), crash_log=bool(d.get("lastCrashLog")),
             active_parameter_set=(d.get("policy") or {}).get("activeParameterSetId", 0),
@@ -1608,6 +1747,10 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
     # correction replays a topic's earlier rows on the weight set it is on now; those rows are left out here.
     recalls_pred = [r for r in recalls if r.predicted is not None and not r.recomputed]
     recomputed_left_out = sum(1 for r in recalls if r.predicted is not None and r.recomputed)
+    # A second look the same day is predicted at 100% by construction and answered minutes later: not a question about
+    # delayed recall. It has its own row in "time since the previous review" and is left out of the calibration and D2, as
+    # the forecast audit leaves it out (an outside audit, 2026-12-27).
+    delayed = [r for r in recalls_pred if r.elapsed_days is not None and r.elapsed_days >= 1]
 
     # ---- integrity -------------------------------------------------------------------------------------
     rep.h("2. Integrity: did every phone schedule exactly what the rules say?")
@@ -1619,8 +1762,13 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
     checked_participants = {r.participant for r in checked}
     without_replay = sorted(e.participant for e in exports if e.participant not in checked_participants)
     issues_total = sum(i["consistency_issues"] for i in inv)
+    structure_total = sum(len(i["structure_problems"]) for i in inv)
+    reviews = [r for r in all_rows if r.log_type in ("RECALL", "FIRST_STUDY")]
+    left_out = {"on a merged topic": sum(1 for r in reviews if r.merged),
+                "written by an older model": sum(1 for r in reviews if not r.merged and r.scheduler_version != "FSRS-6")}
     summary["integrity"] = dict(eligible=len(eligible), checked=len(checked), mismatched=len(bad),
                                 participants_without_replay=without_replay, consistency_issues=issues_total,
+                                structure_problems=structure_total, left_out=left_out,
                                 merged_skipped=sum(1 for r in all_rows if r.merged))
     rep.p(f"Fully compared {len(checked)} of {len(eligible)} eligible FSRS-6 logs using tools/pilot/yadora_model.py "
           f"(checked against py-fsrs 6.3.2 and 6.3.1 for YADORA-8 or earlier). "
@@ -1628,6 +1776,9 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
           f"**{sum(not r.mismatch for r in checked)} fully matched. {len(bad)} logs had a mismatch in a compared field.** "
           f"Export self-check issues: **{issues_total}**. "
           f"Merged topics skipped: {summary['integrity']['merged_skipped']} logs.")
+    for pid, i in summary["participants"].items():
+        for problem in i["structure_problems"]:
+            rep.p(f"- {pid}: **the file is not whole**: {problem}.")
     if without_replay:
         rep.p("Participants without a fully comparable schedule: " + ", ".join(without_replay) + ".")
     if bad:
@@ -1643,19 +1794,26 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
 
     # ---- adherence -------------------------------------------------------------------------------------
     rep.h("3. Adherence: were reviews done, and near their dates?")
-    lat = Counter(late_bucket(r.days_late_effective) for r in recalls if r.deferrals == 0)
-    deferred = sum(1 for r in recalls if r.deferrals > 0)
+    lat = Counter(late_bucket(r.days_late_effective) for r in recalls if not r.moved)
+    deferred = sum(1 for r in recalls if r.moved)
     rep.p(f"Lateness of recall reviews against the date that actually applied — the memory date, or the earlier "
-          f"understanding repair deadline the previous review set. Rows with a user deferral in between are left "
-          f"out ({deferred}): their reconstructed date is not the real one. Early reviews come from Today's 'Next up' "
+          f"understanding repair deadline the previous review set, as the app stored it with the review (export v15+; "
+          f"rebuilt from the previous review before). Reviews of a topic whose date the learner had moved are left "
+          f"out ({deferred}). Early reviews come from Today's 'Next up' "
           f"list (Review ahead before 2026-10-09) or the Library:")
     order = ["early (>1 d before)", "on time (±1 d)", "1–3 d late", "3–7 d late", "more than 7 d late", "unknown"]
     tot = sum(lat.values()) or 1
     rep.table(["timing", "reviews", "share"], [[k, lat.get(k, 0), fmt_p(lat.get(k, 0) / tot)] for k in order])
+    waiting = {pid: i["waiting_3d_at_export"] for pid, i in summary["participants"].items()}
+    rep.p(f"Still waiting at export, more than 3 days after the date the schedule set: **{sum(waiting.values())}** topics"
+          + (f" ({', '.join(f'{p}: {n}' for p, n in waiting.items() if n)})" if any(waiting.values()) else "")
+          + ". Those reviews have not happened, so the table cannot show them; D8 counts them as late.")
     first = [r for r in all_rows if r.log_type == "FIRST_STUDY" and r.review_number == 0]
-    same_day = sum(1 for r in first if r.elapsed_days is not None and r.elapsed_days == 0)
+    same_day = sum(1 for r in first if r.elapsed_days is not None and r.elapsed_days == 0 and r.same_day_save is not False)
+    dated_back = sum(1 for r in first if r.same_day_save is False)
     rep.p(f"First ratings given on the study day itself: **{fmt_p(same_day / len(first) if first else None)}** "
-          f"of {len(first)}. The schedule counts from the rating, so a late first rating moves the whole schedule.")
+          f"of {len(first)}. The schedule counts from the rating, so a late first rating moves the whole schedule, unless "
+          f"the learner says which day it was: {dated_back} were saved on a later day and dated back.")
     kinds = Counter(r.session_kind or "not recorded" for r in all_rows if r.log_type in ("RECALL", "FIRST_STUDY"))
     rep.p("Where the logs came from (sessionKind; since 2026-10-09 one topic at a time from Today: PLAN today's share, "
           "EXTRA below its line, AHEAD 'Next up'; TOPIC anywhere else): " + ", ".join(f"{k} {v}" for k, v in kinds.most_common()))
@@ -1669,7 +1827,8 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
                     ev.get("REDISTRIBUTE", 0), ev.get("SNOOZE", 0), ev.get("NOTIF_SHOWN", 0), ev.get("MISSED_REMINDER_REPORT", 0)])
     rep.table(["participant", "active days", "days", "active share", "median days late", "not today", "spread out",
                "snoozes", "notifications shown", "missed-reminder reports"], per)
-    summary["adherence"] = dict(lateness={k: lat.get(k, 0) for k in order}, first_rating_same_day=same_day,
+    summary["adherence"] = dict(lateness={k: lat.get(k, 0) for k in order}, still_waiting=sum(waiting.values()),
+                                first_rating_same_day=same_day, first_rating_dated_back=dated_back,
                                 first_ratings=len(first), session_kinds=dict(kinds))
 
     rem = summary.get("reminders") or {}
@@ -1755,8 +1914,11 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
         rep.p(f"{recomputed_left_out} recall reviews are left out: a rating correction recomputed their prediction (they "
               "came after a corrected review, or before the weight set they are stamped with began scheduling), so it "
               "was not made at the review.")
+    if len(recalls_pred) > len(delayed):
+        rep.p(f"{len(recalls_pred) - len(delayed)} second looks on the same day are left out here and in D2; they have their "
+              "own row under \"time since the previous review\".")
     groups = defaultdict(list)
-    for r in recalls_pred:
+    for r in delayed:
         # A personal set's id is local to one phone: two learners' set 1 are different weights. Since 2026-10-03 each
         # personal set is its own group (an outside audit found two learners pooled under one "set 1"); the published
         # defaults are the same weights everywhere and stay pooled.
@@ -1793,7 +1955,7 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
     bins = [(0, .5), (.5, .7), (.7, .8), (.8, .85), (.85, .9), (.9, .95), (.95, 1.0001)]
     rows_b = []
     for lo, hi in bins:
-        rs = [r for r in recalls_pred if lo <= r.predicted < hi]
+        rs = [r for r in delayed if lo <= r.predicted < hi]
         if rs:
             s = sum(1 for r in rs if r.success)
             l, u = ci95(s, len(rs))
@@ -1858,6 +2020,7 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
             if sid == 0:
                 summary["participants"][pid]["scale_raw"] = raw
                 summary["participants"][pid]["scale_raw_ci"] = est["ci"]
+                summary["participants"][pid]["scale_evidence"] = len(ev)
                 summary["participants"][pid]["scale_app"] = shr
                 if est["se_log"] and 0.25 < raw < 4.0:
                     spread.append((math.log(raw), est["se_log"], len(ev)))
@@ -2008,10 +2171,13 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
     und = Counter((r.rating, r.understanding) for r in recalls)
     rep.table(["memory rating"] + ["Clear", "Partial", "Confused", "NotAsked"],
               [[m] + [und.get((m, u), 0) for u in ("Clear", "Partial", "Confused", "NotAsked")] for m in RATINGS])
-    partial_share = sum(v for (m, u), v in und.items() if u in ("Partial", "Confused") and m != "Forgot") / max(1, sum(
-        v for (m, u), v in und.items() if m != "Forgot"))
-    summary["understanding"] = dict(unrepaired_share=partial_share)
-    rep.p(f"Share of successful reviews answered Partial or Confused: {fmt_p(partial_share)} (each schedules a repair).")
+    # Over the successful reviews that carry an answer: with none at all this read "0%, OK" (an outside audit, 2026-12-27).
+    asked = sum(v for (m, u), v in und.items() if m != "Forgot" and u in ("Clear", "Partial", "Confused"))
+    unrepaired = sum(v for (m, u), v in und.items() if m != "Forgot" and u in ("Partial", "Confused"))
+    partial_share = unrepaired / asked if asked else None
+    summary["understanding"] = dict(unrepaired_share=partial_share, asked=asked)
+    rep.p(f"Share of successful reviews answered Partial or Confused: {fmt_p(partial_share)} of {asked} with an answer (each "
+          "asks for a repair date; one that would not come before the memory date is dropped).")
 
     # ---- pooled refit ------------------------------------------------------------------------------------
     rep.h("9. A pooled refit, held out in time")
@@ -2020,7 +2186,8 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
     if pf.get("fitted"):
         rep.p(f"Fitted {', '.join(FIT_NAMES)} on each participant's earliest 75% of recall reviews in saved-id order "
               f"({pf['train_reviews']}), with a mild pull toward the defaults, and scored both weight sets on the "
-              f"remaining 25% ({pf['test_reviews']}), predicted from the full history before each review.")
+              f"remaining 25% ({pf['test_reviews']}), predicted from the full history before each review. Held-out reviews "
+              "per participant: " + ", ".join(f"{p} {n}" for p, n in pf["test_by_participant"].items()) + ".")
         rep.table(["weight", "default", "fitted"], [[k, fmt(a, 4), fmt(b, 4)] for k, (a, b) in pf["changed"].items()])
         rep.p(f"Held-out log loss: default {fmt(pf['test_log_loss_default'], 4)}, fitted {fmt(pf['test_log_loss_fitted'], 4)}; "
               f"AUC {fmt(pf['test_auc_default'], 3)} → {fmt(pf['test_auc_fitted'], 3)}; paired z = {fmt(pf['z'], 2)} "
@@ -2091,14 +2258,18 @@ def decide(summary: dict, recalls_pred: List[Row]) -> List[dict]:
     checked = integ.get("checked", 0)
     eligible = integ.get("eligible", checked)
     missing = len(integ.get("participants_without_replay", []))
+    broken = integ.get("structure_problems", 0)
+    left_out = ", ".join(f"{n} {why}" for why, n in (integ.get("left_out") or {}).items() if n)
     verdict = "OK"
-    if integ["mismatched"] or integ["consistency_issues"]:
+    if integ["mismatched"] or integ["consistency_issues"] or broken:
         verdict = "BUG"
     elif checked == 0 or checked < eligible or missing:
         verdict = "WAIT"
     add("D1", "Did every phone schedule exactly what the rules say?",
         f"{checked}/{eligible} eligible logs fully compared, {missing} participants without a full comparison, "
-        f"{integ['mismatched']} mismatches, {integ['consistency_issues']} self-check issues{zone_note}", verdict)
+        f"{integ['mismatched']} mismatches, {integ['consistency_issues']} self-check issues"
+        + (f", {broken} signs that a file is not whole" if broken else "") + (f"; not compared: {left_out}" if left_out else "")
+        + zone_note, verdict)
 
     # Every group with enough reviews is judged: the published defaults pooled, and each learner's personal set on its
     # own. D2 used to read the defaults only, so a personal set 25 points off was never flagged (an outside audit,
@@ -2134,16 +2305,20 @@ def decide(summary: dict, recalls_pred: List[Row]) -> List[dict]:
         else:
             add(f"D3-{g}", D3_QUESTION.format(g=g), f"{fr['n'] if fr else 0} reviews (needs 60)", "WAIT")
 
-    scales = [p.get("scale_raw") for p in summary["participants"].values() if p.get("scale_raw")]
-    if len(scales) >= 3:
-        low = sum(1 for s in scales if s < 0.8)
-        high = sum(1 for s in scales if s > 1.25)
-        verdict = "LOOK" if low > len(scales) / 2 or high > len(scales) / 2 else "OK"
-        add("D4", "Do most learners forget systematically faster or slower than the defaults?",
-            f"raw scales {', '.join(f'{s:.2f}' for s in scales)}", verdict)
+    # A learner counts from D4_MIN_EVIDENCE reviews on: near 90% predicted recall three learners with one review each gave
+    # three scales of 4.00 and a LOOK (an outside audit, 2026-12-27; amended before any pilot data). And, as D2 and D7,
+    # only learners whose own 95% interval leaves out 1 can make it a LOOK.
+    q4 = "Do most learners forget systematically faster or slower than the defaults?"
+    people = [p for p in summary["participants"].values() if p.get("scale_raw") and p.get("scale_evidence", 0) >= D4_MIN_EVIDENCE]
+    if len(people) >= 3:
+        sides = {"faster": [p for p in people if p["scale_raw"] < 0.8], "slower": [p for p in people if p["scale_raw"] > 1.25]}
+        most = next((ps for ps in sides.values() if len(ps) > len(people) / 2), [])
+        sure = sum(1 for p in most if p.get("scale_raw_ci") and not p["scale_raw_ci"][0] <= 1 <= p["scale_raw_ci"][1])
+        add("D4", q4, f"raw scales {', '.join(fmt(p['scale_raw'], 2) for p in people)}"
+            + (f"; {sure} of the {len(most)} outside 0.8–1.25 have an interval that leaves out 1" if most else ""),
+            "OK" if not most else ("LOOK" if sure > len(people) / 2 else "WAIT"))
     else:
-        add("D4", "Do most learners forget systematically faster or slower than the defaults?",
-            f"{len(scales)} participants with evidence (needs 3)", "WAIT")
+        add("D4", q4, f"{len(people)} participants with {D4_MIN_EVIDENCE}+ evidence reviews (needs 3)", "WAIT")
 
     pf = summary.get("pooled_fit") or {}
     if pf.get("fitted"):
@@ -2185,13 +2360,19 @@ def decide(summary: dict, recalls_pred: List[Row]) -> List[dict]:
 
     adh = summary.get("adherence") or {}
     late = adh.get("lateness") or {}
-    total = sum(late.values()) or 0
+    # Reviews with a known date, and the topics still waiting past their third day: left out, the share improved when a
+    # learner stopped coming back to the hard ones, and reviews of unknown timing diluted it (amended 2026-12-27).
+    still = adh.get("still_waiting", 0)
+    known = sum(n for k, n in late.items() if k != "unknown")
     very_late = late.get("3–7 d late", 0) + late.get("more than 7 d late", 0)
-    if total >= 100:
-        add("D8", "Are fewer than 25% of reviews more than 3 days late?", f"{fmt_p(very_late / total)} of {total}",
-            "OK" if very_late / total < 0.25 else "LOOK")
+    if known >= 100:
+        share = (very_late + still) / (known + still)
+        add("D8", "Are fewer than 25% of reviews more than 3 days late?",
+            f"{fmt_p(share)} of {known + still} ({very_late} done late, {still} still waiting at export)"
+            + (f"; {late['unknown']} of unknown timing left out" if late.get("unknown") else ""),
+            "OK" if share < 0.25 else "LOOK")
     else:
-        add("D8", "Are fewer than 25% of reviews more than 3 days late?", f"{total} reviews (needs 100)", "WAIT")
+        add("D8", "Are fewer than 25% of reviews more than 3 days late?", f"{known} reviews with a known date (needs 100)", "WAIT")
 
     fs = adh.get("first_ratings", 0)
     if fs >= 50:
@@ -2200,24 +2381,30 @@ def decide(summary: dict, recalls_pred: List[Row]) -> List[dict]:
     else:
         add("D9", "Are at least 80% of first ratings given on the study day?", f"{fs} first ratings (needs 50)", "WAIT")
 
-    un = (summary.get("understanding") or {}).get("unrepaired_share")
-    if un is not None and len(recalls_pred) >= 100:
-        add("D10", "Are fewer than 40% of successful reviews answered Partial/Confused?", fmt_p(un), "OK" if un < 0.4 else "LOOK")
+    und = summary.get("understanding") or {}
+    un, asked = und.get("unrepaired_share"), und.get("asked", 0)
+    if un is not None and asked >= 100:
+        add("D10", "Are fewer than 40% of successful reviews answered Partial/Confused?", f"{fmt_p(un)} of {asked}",
+            "OK" if un < 0.4 else "LOOK")
     else:
-        add("D10", "Are fewer than 40% of successful reviews answered Partial/Confused?", "fewer than 100 reviews", "WAIT")
+        add("D10", "Are fewer than 40% of successful reviews answered Partial/Confused?",
+            f"{asked} successful reviews with an answer (needs 100)", "WAIT")
 
     q11 = (f"Did every phone deliver a reminder on at least 95% of days, and at least 95% within "
            f"{LATE_REMINDER_S // 60} minutes of their time?")
     judged = {pid: r for pid, r in (summary.get("reminders") or {}).items() if r["days"] >= D11_MIN_DAYS}
     if judged:
-        failing = []
+        failing, untimed = [], []
         for pid, r in judged.items():
             covered = 1 - len(r["missed_days"]) / r["days"]
-            on_time = 1 - r["late"] / r["known"] if r["known"] else 1.0
-            if covered < 0.95 or on_time < 0.95:
+            on_time = 1 - r["late"] / r["known"] if r["known"] else None
+            if covered < 0.95 or (on_time is not None and on_time < 0.95):
                 failing.append(f"{pid}: {fmt_p(covered)} of days, {fmt_p(on_time)} on time")
-        add("D11", q11, "; ".join(failing) if failing else f"all {len(judged)} phones with {D11_MIN_DAYS}+ days",
-            "LOOK" if failing else "OK")
+            elif on_time is None:
+                untimed.append(pid)   # an unknown lateness used to read as 100% on time
+        add("D11", q11, "; ".join(failing) if failing else (
+            f"no alarm of {', '.join(untimed)} says how late it came" if untimed else f"all {len(judged)} phones with {D11_MIN_DAYS}+ days"),
+            "LOOK" if failing else ("WAIT" if untimed else "OK"))
     else:
         add("D11", q11, f"no phone with {D11_MIN_DAYS} days of reminder data (export v13+)", "WAIT")
     return out

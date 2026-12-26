@@ -41,6 +41,10 @@ interface ReviewLogDao {
     @Query("SELECT * FROM review_logs WHERE studyUnitId = :unitId ORDER BY id ASC")
     suspend fun getLogsForUnitOnce(unitId: Long): List<ReviewLogEntity>
 
+    /** [getLogsForUnitOnce] for several topics at once; the caller keeps the list within SQLite's variable limit. */
+    @Query("SELECT * FROM review_logs WHERE studyUnitId IN (:unitIds) ORDER BY id ASC")
+    suspend fun getLogsForUnitsOnce(unitIds: List<Long>): List<ReviewLogEntity>
+
     /**
      * The evidence the per-user calibration reads: the most recent real recall reviews under one
      * memory model, newest saved id first (a phone clock can move backwards), with a valid stored

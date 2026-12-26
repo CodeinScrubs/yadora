@@ -100,7 +100,8 @@ class LibraryViewModel(private val repository: MedReviewRepository) : ViewModel(
 
     val filteredUnits: StateFlow<List<StudyUnitEntity>> = combine(
         indexedList, searchQuery, subjects, systems,
-        combine(filter, sortBy) { f, s -> f to s }
+        // The date too: "Due" is judged by it, and a Library left open past midnight kept yesterday's.
+        combine(filter, sortBy, com.example.ui.dayTicks()) { f, s, _ -> f to s }
     ) { entries, query, subjectList, systemList, (activeFilter, sort) ->
         var result = LibrarySearch.search(
             entries, query,
@@ -143,81 +144,60 @@ class LibraryViewModel(private val repository: MedReviewRepository) : ViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Every action is a savedWrite: it finishes even if the Library is left at once (a merge of long histories takes a
-    // moment), a DB failure surfaces as "didn't work" instead of an unhandled coroutine exception, and onComplete still
-    // runs, so the UI can never stick in selection mode with a spinner. The single-topic actions had none of it, and a
-    // failed write (a full phone) took the app down (a production review, 2026-10-10).
-    fun archiveUnit(unitId: Long, onComplete: () -> Unit = {}) {
-        viewModelScope.launch {
-            savedWrite("archive") { repository.archiveUnit(unitId) }
-            onComplete()
-        }
+    // moment), and onComplete always runs and says whether it was written: a failure (a full phone) used to close the
+    // dialog and clear the selection as if it had worked (an outside audit, 2026-12-27).
+    private fun act(what: String, onComplete: (Boolean) -> Unit, write: suspend () -> Unit) {
+        viewModelScope.launch { onComplete(savedWrite(what) { write() }.isSuccess) }
     }
 
-    fun unarchiveUnit(unitId: Long, onComplete: () -> Unit = {}) {
-        viewModelScope.launch {
-            savedWrite("unarchive") { repository.unarchiveUnit(unitId) }
-            onComplete()
-        }
-    }
+    fun archiveUnit(unitId: Long, onComplete: (Boolean) -> Unit) = act("archive", onComplete) { repository.archiveUnit(unitId) }
 
-    fun archiveUnits(unitIds: Collection<Long>, onComplete: () -> Unit = {}) {
-        viewModelScope.launch {
-            savedWrite("archive") { repository.archiveUnits(unitIds) }
-            onComplete()
-        }
-    }
+    fun unarchiveUnit(unitId: Long, onComplete: (Boolean) -> Unit) = act("unarchive", onComplete) { repository.unarchiveUnit(unitId) }
 
-    fun unarchiveUnits(unitIds: Collection<Long>, onComplete: () -> Unit = {}) {
-        viewModelScope.launch {
-            savedWrite("unarchive") { repository.unarchiveUnits(unitIds) }
-            onComplete()
-        }
-    }
+    fun archiveUnits(unitIds: Collection<Long>, onComplete: (Boolean) -> Unit) =
+        act("archive", onComplete) { repository.archiveUnits(unitIds) }
+
+    fun unarchiveUnits(unitIds: Collection<Long>, onComplete: (Boolean) -> Unit) =
+        act("unarchive", onComplete) { repository.unarchiveUnits(unitIds) }
 
     // 30-day recoverable soft delete (DB v5): only reachable from the archive view.
     val recentlyDeleted: StateFlow<List<StudyUnitEntity>> = repository.recentlyDeleted
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    fun softDelete(unitId: Long) {
-        viewModelScope.launch {
-            savedWrite("delete") { repository.softDeleteUnit(unitId) }
-        }
-    }
+    fun softDelete(unitId: Long, onComplete: (Boolean) -> Unit) = act("delete", onComplete) { repository.softDeleteUnit(unitId) }
 
     /**
      * A merge permanently rewrites the survivor's memory state, so it must run EXACTLY once per
      * confirmation. `isMerging` guards against a double-tap firing it twice (which used to fold the
      * absorbed copies' counts in a second time), mirroring the isProcessing pattern the review
-     * screen already uses for ratings. [onResult] reports whether work actually happened, so a
-     * no-op merge can no longer be presented to the user as a success.
+     * screen already uses for ratings. [onResult] reports what happened, so a no-op merge can no longer
+     * be presented to the user as a success.
      */
+    enum class MergeResult { MERGED, NOTHING, TOO_LONG }
+
     var isMerging by mutableStateOf(false)
         private set
 
-    fun mergeUnits(keepId: Long, mergeIds: Collection<Long>, onResult: (Boolean) -> Unit = {}) {
+    fun mergeUnits(keepId: Long, mergeIds: Collection<Long>, onResult: (MergeResult) -> Unit = {}) {
         if (isMerging) return
         isMerging = true
         viewModelScope.launch {
-            val merged = savedWrite("merge") { repository.mergeUnits(keepId, mergeIds) }.getOrNull()
+            val merged = savedWrite("merge") { repository.mergeUnits(keepId, mergeIds) }
             isMerging = false
-            onResult(merged != null)
+            onResult(when {
+                merged.getOrNull() != null -> MergeResult.MERGED
+                merged.exceptionOrNull() is MedReviewRepository.TextTooLong -> MergeResult.TOO_LONG
+                else -> MergeResult.NOTHING
+            })
         }
     }
 
-    fun softDeleteUnits(unitIds: Collection<Long>, onComplete: () -> Unit = {}) {
-        viewModelScope.launch {
-            savedWrite("batch delete") { repository.softDeleteUnits(unitIds) }
-            onComplete()
-        }
-    }
+    fun softDeleteUnits(unitIds: Collection<Long>, onComplete: (Boolean) -> Unit) =
+        act("batch delete", onComplete) { repository.softDeleteUnits(unitIds) }
 
     /** [onComplete] runs once the restore is written: the topic notifications and the widget re-read the share then. */
-    fun restoreDeleted(unitId: Long, onComplete: () -> Unit = {}) {
-        viewModelScope.launch {
-            savedWrite("restore from the trash") { repository.restoreDeletedUnit(unitId) }
-            onComplete()
-        }
-    }
+    fun restoreDeleted(unitId: Long, onComplete: (Boolean) -> Unit) =
+        act("restore from the trash", onComplete) { repository.restoreDeletedUnit(unitId) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -247,6 +227,22 @@ fun LibraryScreen(
     val coroutineScope = rememberCoroutineScope()
     val strings = com.example.ui.i18n.LocalStrings.current
     val libContext = androidx.compose.ui.platform.LocalContext.current
+    // What follows an action: the notifications and the widget read the share again, and [then] closes the dialog or
+    // clears the selection. When it was not written, everything stays as it was, to try again, and the learner is told.
+    fun after(written: Boolean, then: () -> Unit = {}) {
+        if (written) {
+            com.example.notifications.TodayRefresh.afterChange(libContext)
+            then()
+        } else android.widget.Toast.makeText(
+            libContext,
+            when (strings.languageCode) {
+                "fa" -> "انجام نشد — چیزی تغییر نکرد. دوباره امتحان کن."
+                "de" -> "Das hat nicht geklappt — nichts wurde geändert. Versuche es noch einmal."
+                else -> "That didn't work — nothing was changed. Try again."
+            },
+            android.widget.Toast.LENGTH_LONG,
+        ).show()
+    }
     
     // The selection and the dialogs acting on it are saveable: a rotation cleared the topics chosen and closed an open
     // merge or delete dialog (the rule UI-01 set for Progress; a production review, 2026-10-10).
@@ -336,8 +332,8 @@ fun LibraryScreen(
                     onClick = {
                         val keep = keepId ?: return@TextButton
                         val others = selectedIds - keep
-                        viewModel.mergeUnits(keep, others) { merged ->
-                            if (merged) {
+                        viewModel.mergeUnits(keep, others) { result ->
+                            if (result == LibraryViewModel.MergeResult.MERGED) {
                                 com.example.notifications.TodayRefresh.afterChange(libContext)
                                 selectedIds = emptySet()
                                 showMergeDialog = false
@@ -346,7 +342,11 @@ fun LibraryScreen(
                                 // meanwhile). Say so instead of closing as if it had worked.
                                 android.widget.Toast.makeText(
                                     libContext,
-                                    when (strings.languageCode) {
+                                    if (result == LibraryViewModel.MergeResult.TOO_LONG) when (strings.languageCode) {
+                                        "fa" -> "متن مبحثی که می‌ماند با افزوده‌های ادغام بیش از حد طولانی می‌شود. اول یادداشتش را کوتاه کن. چیزی تغییر نکرد."
+                                        "de" -> "Der Text des verbleibenden Themas würde durch das Zusammenführen zu lang. Kürze zuerst seine Notizen. Nichts wurde geändert."
+                                        else -> "The remaining topic's text would become too long to save. Shorten its notes first. Nothing was changed."
+                                    } else when (strings.languageCode) {
                                         "fa" -> "ادغام انجام نشد — چیزی تغییر نکرد."
                                         "de" -> "Zusammenführen fehlgeschlagen — nichts wurde geändert."
                                         else -> "Merge didn't go through — nothing was changed."
@@ -389,10 +389,11 @@ fun LibraryScreen(
                 TextButton(
                     onClick = {
                         val ids = selectedIds
-                        viewModel.softDeleteUnits(ids) {
-                            com.example.notifications.TodayRefresh.afterChange(libContext)
-                            selectedIds = emptySet()
-                            showBatchPurgeConfirm = false
+                        viewModel.softDeleteUnits(ids) { written ->
+                            after(written) {
+                                selectedIds = emptySet()
+                                showBatchPurgeConfirm = false
+                            }
                         }
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
@@ -425,10 +426,11 @@ fun LibraryScreen(
                 TextButton(
                     onClick = {
                         val ids = selectedIds
-                        viewModel.archiveUnits(ids) {
-                            com.example.notifications.TodayRefresh.afterChange(libContext) // due count changed
-                            selectedIds = emptySet()
-                            showBatchDeleteConfirm = false
+                        viewModel.archiveUnits(ids) { written ->
+                            after(written) {
+                                selectedIds = emptySet()
+                                showBatchDeleteConfirm = false
+                            }
                         }
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
@@ -481,10 +483,7 @@ fun LibraryScreen(
                         if (showArchived) {
                             IconButton(onClick = { 
                                 val ids = selectedIds
-                                viewModel.unarchiveUnits(ids) {
-                                    com.example.notifications.TodayRefresh.afterChange(libContext)
-                                    selectedIds = emptySet()
-                                }
+                                viewModel.unarchiveUnits(ids) { written -> after(written) { selectedIds = emptySet() } }
                             }) {
                                 Icon(
                                     imageVector = Icons.Default.Refresh,
@@ -704,10 +703,7 @@ fun LibraryScreen(
                             confirmButton = {
                                 TextButton(
                                     onClick = {
-                                        val done = {
-                                            com.example.notifications.TodayRefresh.afterChange(libContext)
-                                            showDeleteConfirm = false
-                                        }
+                                        val done = { written: Boolean -> after(written) { showDeleteConfirm = false } }
                                         if (showArchived) {
                                             viewModel.unarchiveUnit(unit.id, done)
                                         } else {
@@ -727,8 +723,7 @@ fun LibraryScreen(
                                     if (showArchived) {
                                         TextButton(
                                             onClick = {
-                                                viewModel.softDelete(unit.id)
-                                                showDeleteConfirm = false
+                                                viewModel.softDelete(unit.id) { written -> after(written) { showDeleteConfirm = false } }
                                             },
                                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
                                         ) {
@@ -851,7 +846,7 @@ fun LibraryScreen(
                             TextButton(onClick = {
                                 // Refreshed once the restore is written: called beside it, the share could be read
                                 // before the topic was back (a production review, 2026-10-10).
-                                viewModel.restoreDeleted(del.id) { com.example.notifications.TodayRefresh.afterChange(libContext) }
+                                viewModel.restoreDeleted(del.id) { written -> after(written) }
                             }) {
                                 Text(when (strings.languageCode) { "fa" -> "بازگردانی"; "de" -> "Wiederherstellen"; else -> "Restore" })
                             }

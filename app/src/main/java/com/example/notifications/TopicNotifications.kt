@@ -133,7 +133,15 @@ object TopicNotifications {
     }
 
     fun clearHidden(context: Context) {
-        NotificationScheduler.transientPrefs(context).edit { remove(PREF_HIDDEN) }
+        NotificationScheduler.transientPrefs(context).edit { forgetHidden(this) }
+    }
+
+    /**
+     * The list goes with the library it named: a restored file can give a hidden topic's id to another topic, whose
+     * notification then stayed away until the next reminder time (an outside audit, 2026-12-27).
+     */
+    fun forgetHidden(editor: android.content.SharedPreferences.Editor) {
+        editor.remove(PREF_HIDDEN)
     }
 
     /**
@@ -150,17 +158,17 @@ object TopicNotifications {
      * repeats: keeps what is showing in step with the share, silently. When nothing of the group is up (no reminder yet
      * today, or the learner put the whole list away), it posts nothing.
      */
-    suspend fun sync(context: Context): Int = if (!anyShowing(context)) 0 else update(context)
+    suspend fun sync(context: Context, changedTopic: Long? = null): Int = if (!anyShowing(context)) 0 else update(context, changedTopic)
 
     /**
      * [sync] and the reminder's own count ([NotificationScheduler.refreshIfShowing]) from any thread: a cheap check here,
      * the database work in the background, only when something is up.
      */
-    fun syncSoon(context: Context) {
+    fun syncSoon(context: Context, changedTopic: Long? = null) {
         val app = context.applicationContext
         if (!anyShowing(app) && !NotificationScheduler.reminderShowing(app)) return
         scope.launch {
-            runCatching { sync(app) }
+            runCatching { sync(app, changedTopic) }
             runCatching { NotificationScheduler.refreshIfShowing(app) }
         }
     }
@@ -200,7 +208,7 @@ object TopicNotifications {
     }
 
     @SuppressLint("MissingPermission")
-    private suspend fun update(context: Context): Int {
+    private suspend fun update(context: Context, changedTopic: Long? = null): Int {
         val app = context.applicationContext as? com.example.MedReviewApplication ?: return 0
         if (!canPost(app)) return 0
         createChannel(app)
@@ -226,6 +234,8 @@ object TopicNotifications {
                 .onFailure { android.util.Log.w("Yadora", "a topic notification could not be posted", it) }
         }
         d.post.forEach(::post)
+        // What is up is left alone (Android rations updates), except the one topic just edited: it kept its old title.
+        if (changedTopic != null && changedTopic in showing && changedTopic !in d.cancel) post(changedTopic)
         if (d.post.isEmpty()) return up
         // Android can drop a post without telling the app: over its count quota (above), or over its rate. On the owner's
         // Samsung a test reminder once left 2 of 14 topics up and the rest never came, while the phone counted 12 rate

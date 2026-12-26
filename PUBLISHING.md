@@ -23,7 +23,7 @@ This is written for someone who has never published an Android app. Follow it to
 - **App name shown to users:** Yadora.
 - **Version:** `versionName` is what users see; `versionCode` is the machine counter. v1.0 shipped as
   `versionCode = 3`, and v1.1 (Cafe Bazaar, October 2026) as `versionCode = 4`. The source is now
-  `versionName = "1.1.1"`, `versionCode = 5`.
+  `versionName = "1.1.2"`, `versionCode = 6` (1.1.1 was 5; skipping a number is fine).
   **Every upload to Play must have a versionCode strictly higher than the last one uploaded.** Bump
   it in `app/build.gradle.kts` before each upload.
 

@@ -128,6 +128,17 @@ object NotificationScheduler {
     }
 
     /**
+     * False when Android would drop the reminder without telling the app: notifications switched off for Yadora, or for the
+     * channel this reminder goes to.
+     */
+    fun reminderCanShow(context: Context): Boolean {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = nm.getNotificationChannel(if (alarmModeActive(context)) ALARM_CHANNEL_ID else channelId(context)) ?: return true
+        return channel.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    /**
      * Channel id encodes the current sound/vibration prefs. Android notification channels are
      * immutable after creation, so re-calling createNotificationChannel with one fixed id does NOT
      * apply a toggled setting. Encoding the choice in the id means a change actually takes effect.
@@ -788,7 +799,9 @@ object NotificationScheduler {
 
         val canPost = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ActivityCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        if (canPost) {
+        // Posting to a channel that is switched off does nothing and says nothing: the reminder was recorded as shown, and the
+        // safety net then left the day alone (an outside audit, 2026-12-27).
+        if (canPost && reminderCanShow(context)) {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, builder.build())
             // Dedup marker: the WorkManager safety net skips today once this is set. Test notifications
             // pass markShown=false so trying the pipeline never suppresses that evening's real safety net.

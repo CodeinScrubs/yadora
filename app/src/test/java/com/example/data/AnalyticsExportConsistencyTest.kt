@@ -98,7 +98,7 @@ class AnalyticsExportConsistencyTest {
 
         val json = JSONObject(AnalyticsExporter.buildJson(app))
 
-        assertEquals("export version", 17, json.getInt("exportVersion"))
+        assertEquals("export version", 18, json.getInt("exportVersion"))
         // v12: pooled pilot exports must be told apart without names, and the id must be stable.
         val participant = json.getString("participantId")
         assertTrue("pseudonymous participant id: $participant", ResearchId.isWellFormed(participant))
@@ -235,21 +235,27 @@ class AnalyticsExportConsistencyTest {
     /**
      * Settings -> "Share research data" writes the export to cache/exports/ and hands it out through the
      * FileProvider. A path the provider does not serve crashes at the tap ("Failed to find configured
-     * root"), and a stale earlier file sitting next to the new one could be the one that gets sent.
+     * root"). The app it is shared with may read the file only at Send, so a second share must not touch the first one's
+     * (an outside audit, 2026-12-27); a day later it is cleared away.
      */
     @Test
-    fun `the shareable export lands where the FileProvider serves it, alone`() = runBlocking {
+    fun `each shared export is a file of its own where the FileProvider serves it, kept for a day`() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<MedReviewApplication>()
-        val first = AnalyticsExporter.writeShareableFile(app)
-        val second = AnalyticsExporter.writeShareableFile(app)
+        val now = System.currentTimeMillis()
+        val first = AnalyticsExporter.writeShareableFile(app, now)
+        val sent = first.readText()
+        val second = AnalyticsExporter.writeShareableFile(app, now + 1_000L)
         val dir = java.io.File(app.cacheDir, "exports")
-        assertEquals("only the newest export is there to be shared", listOf(second.name), dir.listFiles()!!.map { it.name })
+        assertEquals("a file of its own", setOf(first.name, second.name), dir.list()!!.toSet())
+        assertEquals("the first one is still what was shared", sent, first.readText())
         assertTrue(
             "named after the participant and the day: ${second.name}",
-            Regex("""yadora_research_YD-[A-Z0-9]{4}-[A-Z0-9]{4}_\d{4}-\d{2}-\d{2}\.json""").matches(second.name),
+            Regex("""yadora_research_YD-[A-Z0-9]{4}-[A-Z0-9]{4}_\d{4}-\d{2}-\d{2}_\d{9}\.json""").matches(second.name),
         )
-        assertEquals("same name both times on one day", first.name, second.name)
-        assertEquals("a complete export", 17, JSONObject(second.readText()).getInt("exportVersion"))
+        first.setLastModified(now - 25 * 3_600_000L)
+        val third = AnalyticsExporter.writeShareableFile(app, now + 2_000L)
+        assertEquals("yesterday's is gone", setOf(second.name, third.name), dir.list()!!.toSet())
+        assertEquals("a complete export", 18, JSONObject(second.readText()).getInt("exportVersion"))
         assertEquals("in cache/exports/, the one folder file_paths.xml serves", dir.canonicalFile, second.parentFile!!.canonicalFile)
         // FileProvider matches a file to its root with a hard-coded '/' separator, as on every Android device
         // and on CI. On a Windows host the JVM's paths use '\', so no file can ever match there and the call

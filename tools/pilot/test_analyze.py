@@ -290,11 +290,213 @@ def test_rows_a_correction_recomputed_are_not_calibration_evidence():
     # Rows a correction recomputed are left out too (`recomputed_by`), whichever side of the activation they fall on.
     fixes = analyze.corrections(d)
     after = sum(1 for l in recalls if l["reviewedAt"] >= activated and 0 <= l["retrievabilityAtReview"] <= 1
+                and l["elapsedDays"] >= 1   # a second look the same day is not delayed recall
                 and not analyze.recomputed_by(l, fixes.get(l["studyUnitId"], [])))
     key = "FSRS-6/7@" + d["participantId"]  # a personal set is one learner's (its id is local to the phone)
     assert summary["calibration"][key]["raw"]["n"] == after, (summary["calibration"][key]["raw"]["n"], after)
     assert "left out" in files["report.md"]
     print(f"recall rows that predate their weight set are left out of its calibration ({after} of {len(recalls)} kept)")
+
+
+def decision(summary, rule):
+    return next(x for x in summary["decisions"] if x["id"] == rule)
+
+
+def last_good_recall(d):
+    return next(l for l in reversed(d["reviewLogs"]) if l["logType"] == "RECALL" and l["memoryRating"] == "Good")
+
+
+def test_a_file_that_is_not_whole_is_a_bug():
+    # The replay judges the logs it is given: each of these read "0 mismatches, OK" (an outside audit, 2026-12-27).
+    def misspelled(d):
+        last_good_recall(d)["schedulerVersion"] = "FSR-6"
+
+    def repeated_id(d):
+        log = last_good_recall(d)
+        log["id"] = next(l["id"] for l in d["reviewLogs"] if l["studyUnitId"] != log["studyUnitId"])
+
+    def lost_topic(d):
+        d["studyUnits"] = [u for u in d["studyUnits"] if u["id"] != last_good_recall(d)["studyUnitId"]]
+
+    def lost_reviews(d):
+        d["reviewLogs"] = [l for l in d["reviewLogs"] if l["studyUnitId"] == last_good_recall(d)["studyUnitId"]]
+
+    def no_self_check(d):
+        del d["consistency"]
+
+    whole = run([fixture()])[0]
+    assert decision(whole, "D1")["verdict"] == "OK" and whole["integrity"]["structure_problems"] == 0, whole["integrity"]
+    for damage in (misspelled, repeated_id, lost_topic, lost_reviews, no_self_check):
+        d = fixture()
+        damage(d)
+        summary, _, files = run([d])
+        assert decision(summary, "D1")["verdict"] == "BUG", (damage.__name__, summary["integrity"])
+        assert "the file is not whole" in files["report.md"], damage.__name__
+    print("a file that lost records, repeats an id or names an unknown scheduler is a BUG, not OK")
+
+
+def test_one_unreadable_field_does_not_stop_the_batch():
+    good = fixture()
+    for key, value in (("elapsedDays", None), ("nextIntervalDays", "bad"), ("parameterSetId", None), ("reviewMethods", 42),
+                       ("memoryRating", "unscored"), ("questionsTotal", 2.5), ("schedulerVersion", None)):
+        bad = fixture()
+        bad["participantId"] = "YD-TEST-BAD2"
+        bad["reviewLogs"][0][key] = value
+        summary, warnings, _ = run([good, bad])
+        assert list(summary["participants"]) == [good["participantId"]], key
+        assert len(warnings) == 1 and key in warnings[0] and "bad\"" not in warnings[0], (key, warnings)
+    print("a file with one unreadable field is set aside by name, and the others are analysed")
+
+
+def test_lateness_is_measured_from_the_date_the_app_had_set():
+    d = fixture()
+    plain = {r.log_id: r for r in rows_of(d)}
+    forecasts = {int(analyze.parse_detail(e["detail"])["log"]): e for e in d["eventLogs"] if e["type"] == "REVIEW_FORECAST"}
+    log = next(l for l in d["reviewLogs"] if l["logType"] == "RECALL" and l["id"] in forecasts and not plain[l["id"]].moved)
+    event = forecasts[log["id"]]
+    kv = analyze.parse_detail(event["detail"])
+
+    def restate(**changes):
+        event["detail"] = " ".join(f"{k}={changes.get(k, v)}" for k, v in kv.items())
+        return next(r for r in rows_of(d) if r.log_id == log["id"])
+
+    # Rebuilt from the previous review this one would read the same as before; the stored date says two days late.
+    assert abs(restate(effectiveDue=log["reviewedAt"] - 2 * 86_400_000).days_late_effective - 2) < 1e-9
+    moved = restate(effectiveDue=log["reviewedAt"], deferredUntil=log["reviewedAt"], dueContext="USER_MOVED")
+    assert moved.moved and moved.days_late_effective is None
+    print("lateness is counted from the date the app had stored, and a date the learner set is left out")
+
+
+def test_reviews_that_never_happened_count_as_late():
+    d = fixture()
+    before = run([d])[0]
+    known = sum(n for k, n in before["adherence"]["lateness"].items() if k != "unknown")
+    assert known >= 100, known
+    # A learner who stops coming back: every rated topic has been waiting for a month at export.
+    for u in d["studyUnits"]:
+        if u["reviewCount"]:
+            u.update(nextReviewAt=d["exportedAt"] - 30 * 86_400_000, deferredUntil=None, archived=False, deletedAt=None)
+    after = run([d])[0]
+    assert after["adherence"]["lateness"] == before["adherence"]["lateness"], "the reviews that happened are the same"
+    assert after["adherence"]["still_waiting"] > known / 3, after["adherence"]
+    assert (decision(before, "D8")["verdict"], decision(after, "D8")["verdict"]) == ("OK", "LOOK"), decision(after, "D8")
+    # Reviews of unknown timing neither help nor hurt: 25 late of 100 known is 25%, not 20% of 125.
+    rule = analyze.decide({"integrity": dict(mismatched=0, consistency_issues=0), "participants": {}, "adherence": dict(
+        lateness={"on time (±1 d)": 75, "3–7 d late": 25, "unknown": 25})}, [])
+    assert next(x for x in rule if x["id"] == "D8")["verdict"] == "LOOK"
+    print("topics still waiting at export count as late, and unknown timings do not dilute the share")
+
+
+def test_a_first_rating_saved_days_later_is_not_a_study_day_rating():
+    d = fixture()
+    assert decision(run([d])[0], "D9")["verdict"] == "OK"
+    for log in d["reviewLogs"]:
+        if log["logType"] == "FIRST_STUDY":
+            log["loggedAt"] = log["reviewedAt"] + 2 * 86_400_000
+    summary = run([d])[0]
+    assert decision(summary, "D9")["verdict"] == "LOOK", decision(summary, "D9")
+    assert summary["adherence"]["first_rating_dated_back"] == summary["adherence"]["first_ratings"]
+    print("a first rating dated back to the study day is not one given on it")
+
+
+def test_understanding_waits_for_answered_successes():
+    for change in (dict(memoryRating="Forgot"), dict(understandingRating="NotAsked")):
+        d = fixture()
+        for log in d["reviewLogs"]:
+            if log["logType"] == "RECALL":
+                log.update(change)
+        assert decision(run([d])[0], "D10")["verdict"] == "WAIT", change
+    print("no successful review with an answer about understanding is no evidence of understanding")
+
+
+def test_a_refused_reminder_is_not_a_delivered_one():
+    day = 86_400_000
+
+    def judged(late, outcomes):
+        events = [dict(type="REMINDER_FIRED", at=(17000 + i) * day + n, detail=f"slot=primary late_s={late} outcome={o}")
+                  for i in range(16) for n, o in enumerate(outcomes)]
+        r = analyze.reminder_delivery({"eventLogs": events, "exportVersion": 17}, analyze.dt.timezone.utc, 17016 * day)
+        rules = analyze.decide({"integrity": dict(mismatched=0, consistency_issues=0), "participants": {}, "reminders": {"one": r}}, [])
+        return next(x for x in rules if x["id"] == "D11")["verdict"]
+
+    assert judged("0", ["posted"]) == judged("0", ["nothing_due"]) == "OK"
+    assert judged("0", ["not_posted"]) == "LOOK"
+    assert judged("0", ["not_posted", "nothing_due"]) == "LOOK", "what was due that morning was never announced"
+    assert judged("0", ["not_posted", "posted"]) == "OK"
+    assert judged("?", ["posted"]) == "WAIT", "an unknown lateness is not on time"
+    print("a reminder Android refused to show is a missed one, and an unknown lateness is not punctual")
+
+
+def test_d4_needs_evidence_from_each_learner():
+    def verdict(*people):
+        rules = analyze.decide({"integrity": dict(mismatched=0, consistency_issues=0),
+                                "participants": {str(i): p for i, p in enumerate(people)}}, [])
+        return next(x for x in rules if x["id"] == "D4")["verdict"]
+
+    def learner(scale, ci, n=200):
+        return dict(scale_raw=scale, scale_raw_ci=ci, scale_evidence=n)
+
+    assert verdict(*[learner(4.0, None, n=1)] * 3) == "WAIT"
+    assert verdict(*[learner(1.0, (0.8, 1.3))] * 3) == "OK"
+    assert verdict(*[learner(0.6, (0.4, 0.9))] * 3) == "LOOK"
+    assert verdict(*[learner(0.7, (0.4, 1.2))] * 3) == "WAIT", "three uncertain estimates are not a finding"
+    assert verdict(learner(0.6, (0.4, 0.9)), learner(1.0, (0.8, 1.3)), learner(1.1, (0.9, 1.3))) == "OK"
+    print("D4 counts learners with enough evidence, and only clear departures make it a LOOK")
+
+
+def test_second_looks_the_same_day_do_not_move_the_calibration():
+    d = fixture()
+    before = run([d])[0]["calibration"]
+    rows = rows_of(d)
+    late_look = next(r for r in rows if r.is_recall and r.elapsed_days and r.elapsed_days >= 1 and not r.recomputed)
+    with tempfile.TemporaryDirectory():
+        same_day = [replace(late_look, elapsed_days=0.0, predicted=1.0, rating="Forgot", log_id=10_000 + i) for i in range(200)]
+    original = analyze.build_rows
+    analyze.build_rows = lambda e: (original(e)[0] + same_day, original(e)[1])
+    try:
+        summary = run([d])[0]
+    finally:
+        analyze.build_rows = original
+    assert summary["calibration"] == before
+    assert summary["by_elapsed"]["same day"]["n"] >= 200, "they are still shown, in their own row"
+    print("two hundred second looks on the same day leave the calibration and D2 as they were")
+
+
+def test_the_holdout_is_counted_over_reviews_the_fit_scores():
+    d = fixture()
+    recalls = sorted((l for l in d["reviewLogs"] if l["logType"] == "RECALL"), key=lambda l: l["id"])
+    # The learner's last third is all second looks on the same day.
+    for log in recalls[-len(recalls) // 3:]:
+        log["elapsedDays"] = 0.0
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "export.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+        exports = analyze.load_exports([path], lambda w: None)
+        cut = analyze.split_review_ids(exports)[d["participantId"]]
+        fit = analyze.pooled_fit(exports)
+    scored = [l["id"] for l in recalls if l["elapsedDays"] >= 1]
+    held = [i for i in scored if i >= cut]
+    assert 0.2 <= len(held) / len(scored) <= 0.3, (len(held), len(scored))
+    assert set(fit["test_by_participant"]) == {d["participantId"]}
+    print("the held-out quarter is a quarter of the reviews that are scored")
+
+
+def test_a_correction_after_a_merge_stays_with_its_own_topic():
+    def event(i, kind, unit, detail):
+        return dict(id=i, at=1000, type=kind, unitId=unit, detail=detail)
+
+    fix = "log=50 memory=Good>Hard understanding=Clear>Clear upto=60"
+    before = analyze.corrections({"eventLogs": [event(1, "RATING_CORRECTED", 2, fix), event(2, "MERGE", 1, "2")]})
+    assert set(before) == {1, 2}, "the merge moved the corrected logs to the survivor"
+    # Topic 2 came back from the trash after the merge and was corrected then: nothing of topic 1 was recomputed. The ids
+    # say so whatever order the file lists them in (the phone's clock may have gone back).
+    after = analyze.corrections({"eventLogs": [event(4, "RATING_CORRECTED", 2, fix), event(3, "MERGE", 1, "2")]})
+    assert set(after) == {2}, after
+    # Corrected, merged into 1, restored and merged into 3: the corrected logs are topic 1's.
+    twice = analyze.corrections({"eventLogs": [event(1, "RATING_CORRECTED", 2, fix), event(2, "MERGE", 1, "2"), event(3, "MERGE", 3, "2")]})
+    assert set(twice) == {1, 2}, twice
+    print("a correction follows its topic into later merges only")
 
 
 def test_calibration_slope_and_intercept_recover_a_planted_miscalibration():
@@ -1044,6 +1246,17 @@ if __name__ == "__main__":
     test_a_tampered_prediction_and_elapsed_are_caught()
     test_several_participants_and_duplicates()
     test_rows_a_correction_recomputed_are_not_calibration_evidence()
+    test_a_file_that_is_not_whole_is_a_bug()
+    test_one_unreadable_field_does_not_stop_the_batch()
+    test_lateness_is_measured_from_the_date_the_app_had_set()
+    test_reviews_that_never_happened_count_as_late()
+    test_a_first_rating_saved_days_later_is_not_a_study_day_rating()
+    test_understanding_waits_for_answered_successes()
+    test_a_refused_reminder_is_not_a_delivered_one()
+    test_d4_needs_evidence_from_each_learner()
+    test_second_looks_the_same_day_do_not_move_the_calibration()
+    test_the_holdout_is_counted_over_reviews_the_fit_scores()
+    test_a_correction_after_a_merge_stays_with_its_own_topic()
     test_calibration_slope_and_intercept_recover_a_planted_miscalibration()
     test_method_comparison_is_made_within_each_learner()
     test_the_clustered_interval_widens_when_a_topic_s_reviews_move_together()

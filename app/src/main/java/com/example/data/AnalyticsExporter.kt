@@ -70,7 +70,9 @@ object AnalyticsExporter {
             "was an earlier day ('Reviewed: yesterday', then reviewedAt is that day at this hour) or correct the day later " +
             "(REVIEW_DATE_CORRECTED). -1 = saved before export v16.")
         put("consistency", "consistency.issues lists broken invariants: each one is a bug report, not a statistic. Empty is expected.")
-        put("eventLogs", "Non-review actions, oldest first: STUDY_ACTION, PROCRASTINATE (a topic's 'Not today'), PROCRASTINATE_ALL " +
+        put("lastCrashLog", "The end of the phone's crash log: builds, exception classes and stack frames. The messages are " +
+            "left out since export v18, because one can quote what the learner typed; the whole log stays on the phone.")
+        put("eventLogs", "Non-review actions, oldest first (id is the order they were saved in, since export v18): STUDY_ACTION, PROCRASTINATE (a topic's 'Not today'), PROCRASTINATE_ALL " +
             "(the notification's 'Not today'), REDISTRIBUTE ('Spread out'), SNOOZE, MERGE, NOTIF_SHOWN (a reminder posted; " +
             "source=alarm, snooze, safety_worker or boot_catchup, the last two being catch-ups for an alarm that did not come), " +
             "MISSED_REMINDER_REPORT (the learner's own report, with a snapshot), REMINDER_FIRED, REMINDERS_ON / REMINDERS_OFF " +
@@ -132,12 +134,20 @@ object AnalyticsExporter {
 
     /**
      * Writes the export to cache/exports/ (the one directory the FileProvider exposes) and returns it.
-     * Earlier exports there are removed first, so a stale file can never be the one that gets shared.
+     *
+     * Every share gets a file of its own, and earlier ones stay for a day: the app it was shared with may read it only
+     * when the learner presses Send. They were deleted at the next share, or replaced under the same name with other
+     * contents (an outside audit, 2026-12-27).
      */
-    suspend fun writeShareableFile(context: Context): java.io.File {
+    suspend fun writeShareableFile(context: Context, now: Long = System.currentTimeMillis()): java.io.File {
         val dir = java.io.File(context.cacheDir, "exports").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val file = java.io.File(dir, fileName(context))
+        dir.listFiles()?.filter { it.lastModified() < now - SHARED_FILE_KEPT_MS }?.forEach { it.delete() }
+        val time = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault())
+        val file = java.io.File(
+            dir,
+            fileName(context, time.toLocalDate()).removeSuffix(".json") +
+                time.format(java.time.format.DateTimeFormatter.ofPattern("_HHmmssSSS", java.util.Locale.ROOT)) + ".json",
+        )
         try {
             file.outputStream().use { writeJson(context, it) }
         } catch (t: Throwable) {
@@ -146,6 +156,31 @@ object AnalyticsExporter {
             throw t
         }
         return file
+    }
+
+    private const val SHARED_FILE_KEPT_MS = 24L * 60 * 60 * 1000
+
+    private val STACK_FRAME = Regex("""\s*(at [\w.$<>/-]+\([\w .:$~-]*\)|\.\.\. \d+ more)\s*""")
+    private val CAUSE = Regex("""\s*(Caused by: |Suppressed: )[\w.$]+""")
+
+    /**
+     * A crash log with what locates the fault (the build, the exceptions' classes, the stack) and without the exceptions'
+     * messages: a message can quote what the learner typed, and the research file is given to someone else. The whole log
+     * stays on the phone.
+     */
+    internal fun withoutMessages(log: String): String {
+        var exceptionNext = false
+        return log.lineSequence().mapNotNull { line ->
+            val heading = line.startsWith("=== ")
+            val kept = when {
+                heading || STACK_FRAME.matches(line) -> line
+                // The line under a heading is the exception itself.
+                exceptionNext -> line.substringBefore(':').trim().takeIf { name -> name.isNotEmpty() && name.none { it.isWhitespace() } }
+                else -> CAUSE.find(line)?.takeIf { it.range.first == 0 }?.value
+            }
+            exceptionNext = heading
+            kept
+        }.joinToString("\n")
     }
 
     /** [writeJson] into a String, for tests and other small callers. */
@@ -228,7 +263,9 @@ object AnalyticsExporter {
         // saved (loggedAt) as against when it happened (reviewedAt, which can be an earlier day); REVIEW_DATE_CORRECTED;
         // the understanding question after Forgot; and the anchored rating definition (ratingDef=2 in REVIEW_FORECAST).
         // v17 makes the open-ended duration category explicit, including for restored v16 estimates.
-        root.put("exportVersion", 17)
+        // v18 (2026-12-27): every event carries its id, the order it was saved in (the clock can go back), and the crash log
+        // comes without the exceptions' messages, which can quote what the learner typed.
+        root.put("exportVersion", 18)
         root.put("participantId", ResearchId.get(context))
         root.put("exportedAt", System.currentTimeMillis())
         root.put("appVersionName", com.example.BuildConfig.VERSION_NAME) // never goes stale on version bumps
@@ -265,7 +302,7 @@ object AnalyticsExporter {
         // Tail of the local crash log (written by the uncaught-exception handler) — a crash on a
         // friend's phone is otherwise invisible with no backend.
         val crashTail = runCatching {
-            java.io.File(context.filesDir, "crash.log").takeIf { it.exists() }?.readText()?.takeLast(8000)
+            java.io.File(context.filesDir, "crash.log").takeIf { it.exists() }?.readText()?.let(::withoutMessages)?.takeLast(8000)
         }.getOrNull()
         root.put("lastCrashLog", crashTail ?: JSONObject.NULL)
 
@@ -610,6 +647,7 @@ object AnalyticsExporter {
         w.name("eventLogs").beginArray()
         for (e in events) {
             w.jsonValue(JSONObject().apply {
+                put("id", e.id)
                 put("at", e.at)
                 put("type", e.type)
                 put("unitId", e.unitId ?: JSONObject.NULL)

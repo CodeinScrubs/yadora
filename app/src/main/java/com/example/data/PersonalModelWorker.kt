@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.launch
 
 /**
  * Once a day, in the background: refit the memory model to this learner's own history when there is
@@ -16,7 +17,10 @@ class PersonalModelWorker(ctx: Context, params: WorkerParameters) : CoroutineWor
         val app = applicationContext as? com.example.MedReviewApplication ?: return Result.success()
         // The learner can switch the personal model off in Settings; then nothing is refitted or adopted.
         val prefs = app.getSharedPreferences("medreview_settings", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean(PREF_ENABLED, true)) return Result.success()
+        if (!prefs.getBoolean(PREF_ENABLED, true)) {
+            finishSwitchOff(app)
+            return Result.success()
+        }
         // FORCE skips only the "enough NEW evidence since the last attempt" wait. The minimum review count
         // and the held-out gate still decide whether anything is adopted.
         val force = inputData.getBoolean(KEY_FORCE, false)
@@ -37,6 +41,23 @@ class PersonalModelWorker(ctx: Context, params: WorkerParameters) : CoroutineWor
         const val PREF_ENABLED = "personal_model_enabled"
         private const val KEY_FORCE = "force"
         private const val UNIQUE_NOW = "personal_memory_model_now"
+        private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+
+        /**
+         * The Settings switch turned off: the fitted set stops scheduling. On the application's own scope: leaving Settings
+         * at once ended the screen's, and the switch then said off while the set went on scheduling (an outside audit,
+         * 2026-12-27). If the process ends first, the next daily run does it.
+         */
+        fun stopUsing(context: Context) {
+            val app = context.applicationContext as? com.example.MedReviewApplication ?: return
+            scope.launch { finishSwitchOff(app) }
+        }
+
+        /** Retires the set in use, if there still is one. */
+        internal suspend fun finishSwitchOff(app: com.example.MedReviewApplication) {
+            runCatching { app.repository.useDefaultMemoryModel() }
+                .onFailure { android.util.Log.w("Yadora", "the personal model could not be switched off", it) }
+        }
 
         /**
          * One attempt now, for the Settings switch being turned back on: the daily refit would otherwise

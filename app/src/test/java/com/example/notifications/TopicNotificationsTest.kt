@@ -211,6 +211,52 @@ class TopicNotificationsTest {
         assertTrue("nothing of the group is left", nm.activeNotifications.none { it.id == TopicNotifications.TOPIC_ID || it.id == TopicNotifications.SUMMARY_ID })
     }
 
+    /**
+     * With the reminder's channel switched off in the phone's settings a post does nothing and says nothing: the reminder
+     * was recorded as shown, which kept the safety net away all day (an outside audit, 2026-12-27). The topics have a
+     * channel of their own and still come.
+     */
+    @Test
+    fun `a reminder whose channel is off is not recorded as shown, and its topics still come`() = runBlocking {
+        seedShare(3)
+        app.getSharedPreferences("medreview_settings", Context.MODE_PRIVATE).edit().putInt("reminder_hour", 20).putInt("reminder_minute", 0).commit()
+        NotificationScheduler.showReviewNotification(app, markShown = false, source = "test")
+        val channel = nm.activeNotifications.single { it.id == NotificationScheduler.NOTIFICATION_ID }.notification.channelId
+        nm.cancelAll()
+        nm.getNotificationChannel(channel).importance = NotificationManager.IMPORTANCE_NONE
+        assertFalse(NotificationScheduler.reminderCanShow(app))
+
+        val setTime = LocalDate.now().atTime(20, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        app.sendBroadcast(Intent(app, ReviewReminderReceiver::class.java).apply {
+            action = NotificationScheduler.ACTION_FIRE
+            putExtra(NotificationScheduler.EXTRA_SCHEDULED_AT, setTime)
+            putExtra(NotificationScheduler.EXTRA_SLOT, "primary")
+            putExtra(NotificationScheduler.EXTRA_EXACT, true)
+        })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(events(ReminderTelemetry.EVENT, 1).single().detail!!.contains("outcome=not_posted"))
+        assertEquals("no record of a reminder nobody saw", 0, app.database.eventLogDao().getAll().count { it.type == "NOTIF_SHOWN" })
+        assertFalse(NotificationScheduler.reminderShowing(app))
+        assertEquals(3, idsUp().size)
+    }
+
+    /** What is up is left alone, so a topic renamed in the app kept its old title in the shade (the same audit). */
+    @Test
+    fun `an edited topic's notification is written again, the others are not`() = runBlocking {
+        val ids = seedShare(3)
+        TopicNotifications.postAll(app)
+        val before = topicsUp().associateBy { TopicNotifications.unitIdOf(it.tag) }
+        app.repository.updateUnit(app.repository.getUnitById(ids[1])!!.copy(title = "Renamed"))
+        fun titles() = topicsUp().associate { TopicNotifications.unitIdOf(it.tag) to it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString() }
+        TopicNotifications.sync(app)
+        assertFalse("a sync alone leaves what is up", titles().containsValue("Renamed"))
+        TopicNotifications.sync(app, changedTopic = ids[1])
+        assertEquals("Renamed", titles()[ids[1]])
+        for (other in listOf(ids[0], ids[2])) {
+            assertTrue("untouched", before.getValue(other).notification === topicsUp().single { TopicNotifications.unitIdOf(it.tag) == other }.notification)
+        }
+    }
+
     @Test
     fun `a repeat of the alarm chain posts nothing new, and the set time posts the reminder and its topics`() = runBlocking {
         seedShare(3)

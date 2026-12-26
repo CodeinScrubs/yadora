@@ -62,7 +62,27 @@ object BackupManager {
         return limits.withinLimits
     }
 
-    private suspend fun writeSnapshot(context: Context, out: java.io.OutputStream, limits: BackupInput.Limits) {
+    /**
+     * What tells one state of the library from another: any review, correction, undo, edit, merge or purge changes one of
+     * these numbers. A restore compares the library it copied aside with the one it is about to replace ([ChangedMeanwhile]).
+     * The event log is left out: background work writes to it (a snapshot of the day, a reminder that fired), and that
+     * must not stop a restore.
+     */
+    private data class LibraryState(val topics: Long, val numbers: List<Long>)
+
+    /** Call inside a transaction, on its thread. */
+    private fun libraryState(db: com.example.data.local.database.AppDatabase): LibraryState = db.openHelper.writableDatabase.query(
+        // Remainders, so that no value a damaged file once carried can overflow the sum.
+        "SELECT (SELECT COUNT(*) FROM study_units), (SELECT SUM(updatedAt % 1000000007) FROM study_units), " +
+            "(SELECT SUM(nextReviewAt % 1000000007) FROM study_units), (SELECT COUNT(*) FROM review_logs), " +
+            "(SELECT SUM(id % 1000000007) FROM review_logs), (SELECT COUNT(*) FROM subjects), (SELECT SUM(id % 1000000007) FROM subjects)",
+    ).use { c ->
+        c.moveToFirst()
+        val numbers = List(c.columnCount) { c.getLong(it) } // the sum of an empty table is null, read as 0
+        LibraryState(topics = numbers.first(), numbers = numbers)
+    }
+
+    private suspend fun writeSnapshot(context: Context, out: java.io.OutputStream, limits: BackupInput.Limits): LibraryState {
         val db = (context.applicationContext as MedReviewApplication).database
         // ONE transaction = one moment in time: reading each table separately could interleave with
         // a concurrent write (receiver, purge) and produce an internally inconsistent backup.
@@ -74,7 +94,9 @@ object BackupManager {
         lateinit var logs: List<ReviewLogEntity>
         lateinit var events: List<com.example.data.local.entity.EventLogEntity>
         lateinit var parameterSets: List<com.example.data.local.entity.MemoryParameterSetEntity>
+        lateinit var state: LibraryState
         db.withTransaction {
+            state = libraryState(db)
             parameterSets = db.memoryParameterSetDao().getAll()
             subjects = db.categoryDao().getAllSubjectsOnce()
             systems = db.categoryDao().getAllSystemsOnce()
@@ -97,6 +119,7 @@ object BackupManager {
             texts.forEach(limits::text)
             limits.recordText(texts.sumOf(BackupInput::utf8Size))
         }
+        for (name in subjects.map { it.name } + systems.map { it.name }) limits.recordText(BackupInput.utf8Size(name))
         for (e in events) e.detail?.let(limits::text)
 
         val w = JsonStreams.writer(out)
@@ -199,6 +222,7 @@ object BackupManager {
 
         w.endObject()
         w.flush()
+        return state
     }
 
     /** [writeBackup] into a String, for tests and other small callers. */
@@ -237,6 +261,60 @@ object BackupManager {
      */
     class NotRestored(cause: Throwable) : java.io.IOException("The restore could not be carried out; nothing was changed", cause)
 
+    /**
+     * The library changed while the file was being read: a review rated from a notification, say. The copy made before the
+     * restore does not hold it, so replacing the library would have lost it for good, from both places (an outside audit
+     * interleaved a rating with a restore, 2026-12-27). Nothing was replaced; trying again copies the library as it is now.
+     */
+    class ChangedMeanwhile : IllegalStateException("The library changed while the backup was being read; nothing was replaced")
+
+    /**
+     * A file without a single topic, over a library that has some. `{"studyUnits":[]}` was a valid backup, and replaced a
+     * whole library with nothing (an outside audit, 2026-12-27). Emptying the app is what "Delete all data" is for.
+     */
+    class NoTopics : IllegalArgumentException("This backup holds no topics; the current library was kept")
+
+    /** The copy of the library made before the last restore, and the one before it while a restore is running. */
+    private const val SAFETY_COPY = "last_before_restore_backup.json"
+    private const val PREVIOUS_SAFETY_COPY = "$SAFETY_COPY.previous"
+
+    /** How many topics [SAFETY_COPY] holds; device-local, in the transient prefs. */
+    private const val PREF_SAFETY_TOPICS = "restore_undo_topics"
+
+    /** The library as it was before the last restore: when that restore ran, and how many topics it had (-1: not recorded). */
+    data class BeforeRestore(val at: Long, val topics: Int)
+
+    /**
+     * What [undoLastRestore] would bring back, or null when there is nothing worth offering: no restore yet, or one onto an
+     * empty library (a new phone).
+     */
+    fun beforeLastRestore(context: Context): BeforeRestore? {
+        val copy = context.filesDir.resolve(SAFETY_COPY).takeIf { it.length() > 0L } ?: return null
+        val topics = com.example.notifications.NotificationScheduler.transientPrefs(context).getInt(PREF_SAFETY_TOPICS, -1)
+        return if (topics == 0) null else BeforeRestore(copy.lastModified(), topics)
+    }
+
+    /**
+     * Puts back the library as it was before the last restore. Until 2026-12-27 the copy was made and never offered: on a
+     * release build no one but the app can read its private files, so the learner who picked the wrong backup had no way
+     * to it (an outside audit). It is a restore like any other, so the library it replaces becomes the new copy, and
+     * undoing twice returns to where one was.
+     */
+    suspend fun undoLastRestore(context: Context): Int {
+        // Read from a second copy: the restore moves its own safety copy over this file while it is being read.
+        val source = context.cacheDir.resolve("undo_restore.json")
+        try {
+            try {
+                context.filesDir.resolve(SAFETY_COPY).copyTo(source, overwrite = true)
+            } catch (e: java.io.IOException) {
+                throw NotRestored(e)
+            }
+            return source.inputStream().use { restore(context, it, emptyAllowed = true) }
+        } finally {
+            runCatching { source.delete() }
+        }
+    }
+
     /** Opens a file the learner picked for a restore, so that a failure to OPEN it is told apart from a bad backup. */
     fun openPicked(context: Context, uri: android.net.Uri): java.io.InputStream =
         try {
@@ -245,23 +323,26 @@ object BackupManager {
             throw UnreadableFile(e)
         } ?: throw UnreadableFile(null)
 
-    suspend fun restoreFromStream(context: Context, input: java.io.InputStream): Int {
+    suspend fun restoreFromStream(context: Context, input: java.io.InputStream): Int = restore(context, input, emptyAllowed = false)
+
+    private suspend fun restore(context: Context, input: java.io.InputStream, emptyAllowed: Boolean): Int {
         // Safety net: restore is all-or-nothing, so before touching anything, snapshot the CURRENT data to a private
         // file. If the user imports the wrong backup, their real data is still recoverable from
         // files/last_before_restore_backup.json. ABORT the restore if the copy can't be created (e.g. storage full):
         // destroying the only copy of the user's data without a recovery net is never acceptable. Temp + rename, so
         // neither a crash mid-write nor a file that turns out to be damaged ever costs the last good safety copy.
-        val safetyCopy = context.filesDir.resolve("last_before_restore_backup.json.tmp")
+        val safetyCopy = context.filesDir.resolve("$SAFETY_COPY.tmp")
         try {
+            val copied: LibraryState
             try {
-                safetyCopy.outputStream().use { writeBackup(context, it) }
+                copied = safetyCopy.outputStream().use { writeSnapshot(context, it, BackupInput.Limits(enforce = false)) }
                 check(safetyCopy.length() > 0L) { "Safety copy could not be written" }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 throw NotRestored(e)
             }
-            return readAndReplace(context, input, safetyCopy)
+            return readAndReplace(context, input, safetyCopy, copied, emptyAllowed)
         } catch (e: OutOfMemoryError) {
             // The budget (BackupInput) should refuse such a file first. Nothing was replaced: that is one transaction,
             // rolled back if memory runs out inside it.
@@ -278,7 +359,9 @@ object BackupManager {
         return (1 until ids.size).none { ids[it] == ids[it - 1] }
     }
 
-    private suspend fun readAndReplace(context: Context, input: java.io.InputStream, safetyCopy: java.io.File): Int {
+    private suspend fun readAndReplace(
+        context: Context, input: java.io.InputStream, safetyCopy: java.io.File, copied: LibraryState, emptyAllowed: Boolean,
+    ): Int {
         val db = (context.applicationContext as MedReviewApplication).database
 
         // Strict validation: a damaged backup must ABORT the restore, not be silently coerced into
@@ -466,6 +549,13 @@ object BackupManager {
         reader.endObject()
         require(reader.peek() == android.util.JsonToken.END_DOCUMENT) { "Trailing data after backup" }
         require(sawUnits) { "This file is not a Yadora backup." }
+        // A file of the current format holds everything its writer writes. Checked here because the version can come after
+        // the records (BackupSchema: what a default used to hide).
+        if (fileVersion >= BackupSchema.SINCE) {
+            (BackupSchema.SECTIONS - bounds.seen).firstOrNull()?.let { throw IllegalArgumentException("Damaged backup: no \"$it\"") }
+            bounds.damage?.let { throw IllegalArgumentException("Damaged backup: $it is missing or not valid") }
+        }
+        if (units.isEmpty() && copied.topics > 0 && !emptyAllowed) throw NoTopics()
         // Every backup Yadora has written, from v1 on, carries its review history. Topics that were rated in a
         // file whose history is missing or empty mean a damaged file, and restoring it would erase the learner's
         // history while the topics still claimed their reviews (an outside audit reproduced it, 2026-09-28).
@@ -529,7 +619,7 @@ object BackupManager {
             require(u.difficulty in 1.0..10.0) { "Damaged backup: invalid difficulty (topic ${i + 1})" }
             require(u.currentIntervalDays >= 0.0 && u.currentIntervalDays.isFinite()) { "Damaged backup: invalid interval (topic ${i + 1})" }
             require(u.reviewCount >= 0 && u.lapseCount >= 0) { "Damaged backup: invalid counts (topic ${i + 1})" }
-            require(u.nextReviewAt > 0L && u.studiedAt > 0L) { "Damaged backup: invalid dates (topic ${i + 1})" }
+            require(isRealDate(u.nextReviewAt) && isRealDate(u.studiedAt)) { "Damaged backup: invalid dates (topic ${i + 1})" }
         }
 
         // Every log must resolve to a topic and to a weight set in this same file. Checked after the whole
@@ -569,17 +659,25 @@ object BackupManager {
         // Compute/validate the reservation BEFORE writing the safety copy or replacing any current data.
         val identityFloors = BackupIdentity.floors(unitIds, logs.asSequence().map { it.id }.asIterable(), events)
 
-        // The file is valid: the copy of the current data written before it was read becomes the safety copy.
+        // The file is valid: the copy of the current data written before it was read becomes the safety copy. The one it
+        // replaces is kept until the library has really been replaced: if that fails, it comes back.
+        val kept = context.filesDir.resolve(SAFETY_COPY)
+        val previous = context.filesDir.resolve(PREVIOUS_SAFETY_COPY)
+        fun replaceFile(from: java.io.File, to: java.io.File) = java.nio.file.Files.move(
+            from.toPath(), to.toPath(),
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+        )
+        fun putPreviousBack() = runCatching { if (previous.exists()) replaceFile(previous, kept) else kept.delete() }
         try {
-            java.nio.file.Files.move(
-                safetyCopy.toPath(), context.filesDir.resolve("last_before_restore_backup.json").toPath(),
-                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-            )
+            if (kept.exists()) replaceFile(kept, previous)
+            replaceFile(safetyCopy, kept)
         } catch (e: Exception) {
+            if (previous.exists()) putPreviousBack()
             throw NotRestored(e)
         }
 
         try { db.withTransaction {
+            if (libraryState(db) != copied) throw ChangedMeanwhile()
             db.eventLogDao().deleteAll() // always: "replace ALL data" must not leave stale events behind
             db.reviewLogDao().deleteAllLogs()
             db.studyUnitDao().deleteAllUnits()
@@ -597,12 +695,12 @@ object BackupManager {
             BackupIdentity.preserve(db.openHelper.writableDatabase, identityFloors)
             // Invalidate open previews before releasing the Room writer, even if the same ids are reused.
             com.example.domain.srs.MedScheduler.invalidateLibrary()
-        } } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // Rolled back: the library is as it was.
-            throw NotRestored(e)
+        } } catch (e: Throwable) {
+            // Rolled back: the library is as it was, and so is the copy from before the last restore that did happen.
+            putPreviousBack()
+            throw if (e is Exception && e !is kotlinx.coroutines.CancellationException && e !is ChangedMeanwhile) NotRestored(e) else e
         }
+        runCatching { previous.delete() }
         // The scheduler must see the restored weight sets before anything schedules again.
         runCatching { (context.applicationContext as MedReviewApplication).repository.refreshMemoryModel(recalibrate = true) }
         // The topic notifications named the old library: a restored file can give one of their ids to another topic, so
@@ -616,6 +714,9 @@ object BackupManager {
                 remove(DailySnapshot.PREF_DAY)
                 remove(AppVersionLog.PREF_LAST_VERSION_CODE)
                 remove(TimeZoneLog.PREF_LAST_ZONE)
+                putInt(PREF_SAFETY_TOPICS, copied.topics.toInt())
+                // Topics the learner put away until the next reminder: the restored library can give their ids to others.
+                com.example.notifications.TopicNotifications.forgetHidden(this)
             }
         }
 
@@ -632,15 +733,18 @@ object BackupManager {
                 val portableKeys = SETTINGS_STRING_KEYS + SETTINGS_BOOL_KEYS + SETTINGS_FLOAT_KEYS + SETTINGS_INT_KEYS + SETTINGS_LONG_KEYS
                 portableKeys.filterNot { s.has(it) || it == ResearchId.PREF_KEY }.forEach { key -> e.remove(key) }
             }
-            SETTINGS_STRING_KEYS.forEach { k -> if (s.has(k)) e.putString(k, s.optString(k)) }
-            SETTINGS_BOOL_KEYS.forEach { k -> if (s.has(k)) e.putBoolean(k, s.optBoolean(k)) }
+            // A value of the wrong kind (a word for a number) is dropped and the app's default applies, whatever this phone
+            // was set to: skipping it kept the phone's own value, so one file gave two phones two schedules (an outside
+            // audit, 2026-12-27).
+            SETTINGS_STRING_KEYS.forEach { k -> if (s.has(k)) (s.opt(k) as? String).let { if (it != null) e.putString(k, it) else e.remove(k) } }
+            SETTINGS_BOOL_KEYS.forEach { k -> if (s.has(k)) (s.opt(k) as? Boolean).let { if (it != null) e.putBoolean(k, it) else e.remove(k) } }
             // Settings get the same scepticism as topic rows. A backup is an EDITABLE file from
             // outside the app, so a value here can be anything — and desired_retention in particular
             // is load-bearing: out of range it used to make FSRS throw on every review, forever.
             // Clamp rather than reject, so one silly number can't cost the user their whole restore.
             SETTINGS_FLOAT_KEYS.forEach { k ->
                 if (s.has(k)) {
-                    val raw = s.optDouble(k)
+                    val raw = (s.opt(k) as? Number)?.toDouble() ?: Double.NaN
                     val safe = when {
                         !raw.isFinite() -> null // drop it; the app default applies
                         k == "desired_retention" -> raw.coerceIn(
@@ -650,17 +754,18 @@ object BackupManager {
                         k == "daily_review_limit" -> raw.coerceIn(1.0, 500.0)
                         else -> raw
                     }
-                    if (safe != null) e.putFloat(k, safe.toFloat())
+                    if (safe != null) e.putFloat(k, safe.toFloat()) else e.remove(k)
                 }
             }
             SETTINGS_INT_KEYS.forEach { k ->
-                if (s.has(k)) when (k) {
+                if (s.has(k)) when (if (s.opt(k) is Number) k else null) {
+                    null -> e.remove(k)
                     "reminder_hour" -> e.putInt(k, s.optInt(k).coerceIn(0, 23))
                     "reminder_minute" -> e.putInt(k, s.optInt(k).coerceIn(0, 59))
                     else -> e.putInt(k, s.optInt(k))
                 }
             }
-            SETTINGS_LONG_KEYS.forEach { k -> if (s.has(k)) e.putLong(k, s.optLong(k)) }
+            SETTINGS_LONG_KEYS.forEach { k -> if (s.has(k)) (s.opt(k) as? Number).let { if (it != null) e.putLong(k, it.toLong()) else e.remove(k) } }
             // commit() (not apply()): restore success is reported after this returns, so the
             // settings must actually be on disk by then.
             @Suppress("ApplySharedPref")
@@ -736,8 +841,8 @@ object BackupManager {
         }
         // Remove local diagnostic/safety files so nothing personal lingers on disk.
         runCatching { context.filesDir.resolve("crash.log").delete() }
-        runCatching { context.filesDir.resolve("last_before_restore_backup.json").delete() }
-        runCatching { context.filesDir.resolve("last_before_restore_backup.json.tmp").delete() }
+        listOf(SAFETY_COPY, "$SAFETY_COPY.tmp", PREVIOUS_SAFETY_COPY).forEach { name -> runCatching { context.filesDir.resolve(name).delete() } }
+        runCatching { context.cacheDir.resolve("undo_restore.json").delete() }
         // The last research export written for sharing (subject names, device model, every review's timing).
         runCatching { context.cacheDir.resolve("exports").deleteRecursively() }
         runCatching { com.example.notifications.TodayRefresh.afterChange(context) }
@@ -746,6 +851,15 @@ object BackupManager {
     /** A section that holds records must be a list: null or anything else is a damaged file, never "none". */
     private fun requireList(reader: android.util.JsonReader, name: String) =
         require(reader.peek() == android.util.JsonToken.BEGIN_ARRAY) { "Damaged backup: \"$name\" is not a list" }
+
+    /**
+     * A date a topic can really have. Zero is how a missing date reads, so it is refused; a date before 1970 is a negative
+     * number and a real one (the study-date picker offered those years, and one such topic made the whole backup
+     * unrestorable: an outside audit, 2026-12-27).
+     */
+    private fun isRealDate(millis: Long): Boolean = millis != 0L && millis > YEAR_1900
+
+    private const val YEAR_1900 = -2_208_988_800_000L
 
     private fun JSONObject.strOrNull(key: String): String? = if (isNull(key)) null else optString(key)
     private fun JSONObject.longOrNull(key: String): Long? = if (isNull(key)) null else optLong(key)

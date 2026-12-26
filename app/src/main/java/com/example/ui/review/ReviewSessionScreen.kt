@@ -150,6 +150,22 @@ internal fun estimateLabel(days: Double, languageCode: String, exact: Boolean): 
     }
 }
 
+/**
+ * "today" or "tomorrow" when an answer brings the topic back at [dueAt] on this calendar day or less than half a day
+ * from [now]; null when the figure in days says it better. Judged by the calendar, as Today lists it: the buttons used to
+ * say "today" for anything under half a day, so a review saved for yesterday evening at 21:00 promised "today" for a topic
+ * that came back the next morning (an outside audit, 2026-12-27).
+ */
+internal fun nearDayWord(dueAt: Long, now: Long, zone: java.time.ZoneId, languageCode: String): String? {
+    val due = com.example.domain.model.ReviewDay.day(dueAt, zone)
+    val today = com.example.domain.model.ReviewDay.day(now, zone)
+    return when {
+        due <= today -> when (languageCode) { "fa" -> "امروز"; "de" -> "heute"; else -> "today" }
+        dueAt - now < 43_200_000L -> when (languageCode) { "fa" -> "فردا"; "de" -> "morgen"; else -> "tomorrow" }
+        else -> null
+    }
+}
+
 /** True if [earlier] falls on an earlier local calendar day than [later]. */
 private fun isEarlierLocalDay(earlier: Long, later: Long): Boolean {
     val c = java.util.Calendar.getInstance()
@@ -631,8 +647,9 @@ class ReviewViewModel(
         reviewedOnEpochDay: Long? = null,
     ) {
         if (isProcessing) return
-        val currentId = _currentUnit.value?.id ?: return
-        val lastReviewedAt = _currentUnit.value?.lastReviewedAt
+        val shown = _currentUnit.value ?: return
+        val currentId = shown.id
+        val lastReviewedAt = shown.lastReviewedAt
         isProcessing = true
 
         viewModelScope.launch {
@@ -665,6 +682,7 @@ class ReviewViewModel(
                     studyMinutes = studyMinutes,
                     loggedAt = wallClock,
                     preview = previewModel,
+                    previewed = shown,
                 )
             }
             if (rated == null) {
@@ -711,9 +729,12 @@ class ReviewViewModel(
             lastReason = when (getApplication<android.app.Application>()
                 .getSharedPreferences("medreview_settings", android.content.Context.MODE_PRIVATE)
                 .getString("app_language", "en")) {
-                "fa" -> "مدل مرور تغییر کرده است. تاریخ جدید را بررسی کن و دوباره ثبت کن."
-                "de" -> "Das Modell hat sich geändert. Prüfe den neuen Termin und speichere erneut."
-                else -> "The model changed. Check the new date and save again."
+                "fa" -> if (changed.reviewedMeanwhile) "این مبحث در این فاصله یک بار ثبت شده است و پاسخ تو ثبت نشد. اگر باز هم مرورش کرده‌ای، دوباره ثبت کن."
+                    else "مدل مرور تغییر کرده است. تاریخ جدید را بررسی کن و دوباره ثبت کن."
+                "de" -> if (changed.reviewedMeanwhile) "Dieses Thema wurde inzwischen schon bewertet; deine Antwort wurde nicht gespeichert. Bewerte es nur erneut, wenn du es noch einmal wiederholt hast."
+                    else "Das Modell hat sich geändert. Prüfe den neuen Termin und speichere erneut."
+                else -> if (changed.reviewedMeanwhile) "This topic has been rated in the meantime, so this answer was not saved. Rate it again only if you reviewed it once more."
+                    else "The model changed. Check the new date and save again."
             }
           } catch (t: Throwable) {
             // Persistence failed: nothing was counted, the card stays current, and the user sees why
@@ -818,8 +839,9 @@ fun ReviewSessionScreen(
     // rememberSaveable, not remember: a rotation, a dark-mode toggle, a split-screen resize or a
     // font-size change destroys composition, and with plain remember the learner was thrown back to
     // the first rating step having already answered it. Keyed on the topic's id, so moving to the next topic
-    // clears it while a refresh of the same topic (coming back from the Edit screen) keeps it.
-    val currentTopicKey = currentUnitState?.id
+    // clears it while a refresh of the same topic (coming back from the Edit screen) keeps it, and on its number of
+    // reviews: an answer chosen before the topic was rated somewhere else was an answer to that review.
+    val currentTopicKey = currentUnitState?.let { "${it.id}/${it.reviewCount}" }
     var selectedMemory by rememberSaveable(
         currentTopicKey,
         // Saved as the enum NAME (MemoryRating is not Parcelable); an unknown name restores as null
@@ -1041,7 +1063,7 @@ fun ReviewSessionScreen(
                 } ?: now
                 // A figure counted from today: a review saved for an earlier day comes back that much sooner, or is due now.
                 fun fromToday(days: Double) = days - (now - reviewTime) / 86_400_000.0
-                val todayWord = when (strings.languageCode) { "fa" -> "امروز"; "de" -> "heute"; else -> "today" }
+                fun nearDay(days: Double) = nearDayWord(reviewTime + (days * 86_400_000).toLong(), now, zone, strings.languageCode)
                 // Reference only: shown with the notes, never scored (KeyPoints).
                 val keyPointList = remember(currentUnit.keyPoints) { com.example.domain.srs.KeyPoints.parse(currentUnit.keyPoints) }
                 Row(
@@ -1347,7 +1369,7 @@ fun ReviewSessionScreen(
                                 ) {
                                     // The first check-in this answer leads to (with Clear understanding): the learner sees
                                     // what each answer means for the schedule before choosing it.
-                                    val estimate = fromToday(previewReturnDays(currentUnit, reviewTime, rating, UnderstandingRating.Clear, viewModel.currentUnrepairedStreak, viewModel.previewModel))
+                                    val returns = previewReturnDays(currentUnit, reviewTime, rating, UnderstandingRating.Clear, viewModel.currentUnrepairedStreak, viewModel.previewModel)
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Text(
                                             when (rating) {
@@ -1358,7 +1380,7 @@ fun ReviewSessionScreen(
                                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                         )
                                         Text(
-                                            if (estimate < 0.5) todayWord else estimateLabel(estimate, strings.languageCode, exact = false),
+                                            nearDay(returns) ?: estimateLabel(fromToday(returns), strings.languageCode, exact = false),
                                             style = MaterialTheme.typography.labelSmall,
                                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                         )
@@ -1413,11 +1435,11 @@ fun ReviewSessionScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     // The rating, and under it roughly when this answer brings the topic back.
-                                    val estimate = fromToday(previewReturnDays(
+                                    val returns = previewReturnDays(
                                         currentUnit, reviewTime, rating,
                                         if (rating == MemoryRating.Forgot) UnderstandingRating.Partial else UnderstandingRating.Clear,
                                         viewModel.currentUnrepairedStreak, viewModel.previewModel,
-                                    ))
+                                    )
                                     Column(modifier = Modifier.width(88.dp)) {
                                         Text(
                                             when (rating) {
@@ -1429,7 +1451,7 @@ fun ReviewSessionScreen(
                                             fontWeight = FontWeight.Bold,
                                         )
                                         Text(
-                                            if (estimate < 0.5) todayWord else estimateLabel(estimate, strings.languageCode, exact = rating == MemoryRating.Forgot),
+                                            nearDay(returns) ?: estimateLabel(fromToday(returns), strings.languageCode, exact = rating == MemoryRating.Forgot),
                                             style = MaterialTheme.typography.labelSmall,
                                         )
                                     }
@@ -1493,8 +1515,8 @@ fun ReviewSessionScreen(
                                 // earlier of the memory date and the repair deadline, with the commit's own fuzz, from
                                 // the time the review is saved with. Shown counted from today: a review saved for an
                                 // earlier day comes back that much sooner, or is due now.
-                                val shown = fromToday(previewReturnDays(currentUnit, reviewTime, chosenMemory, rating, viewModel.currentUnrepairedStreak, viewModel.previewModel))
-                                val intervalStr = if (shown < 0.5) todayWord else localizedIntervalLabel(shown, strings.languageCode)
+                                val returns = previewReturnDays(currentUnit, reviewTime, chosenMemory, rating, viewModel.currentUnrepairedStreak, viewModel.previewModel)
+                                val intervalStr = nearDay(returns) ?: localizedIntervalLabel(fromToday(returns), strings.languageCode)
                                 Button(
                                     onClick = {
                                         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)

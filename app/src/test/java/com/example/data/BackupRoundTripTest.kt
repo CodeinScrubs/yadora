@@ -49,6 +49,7 @@ class BackupRoundTripTest {
                 put("studyUnits", org.json.JSONArray())
                 put("reviewLogs", org.json.JSONArray())
                 put("eventLogs", org.json.JSONArray())
+                put("memoryParameterSets", org.json.JSONArray())
                 put("settings", org.json.JSONObject().put("desired_retention", bad))
             }.toString()
 
@@ -398,7 +399,7 @@ class BackupRoundTripTest {
         assertEquals(chapter, dao.getUnitById(id)!!.notes)
 
         // A record the database could not hand back is refused on the way IN. The way out still writes everything.
-        val huge = row.copy(notes = "x".repeat(BackupInput.MAX_RECORD_TEXT_BYTES + 1))
+        val huge = row.copy(notes = "x".repeat(BackupInput.MAX_RECORD_TEXT_BYTES + BackupInput.APP_WORDS_BYTES + 1))
         dao.updateUnit(huge)
         val archive = java.io.ByteArrayOutputStream()
         assertFalse("and says this phone cannot restore it", BackupManager.writeBackup(app, archive))
@@ -464,7 +465,7 @@ class BackupRoundTripTest {
             original.replaceFirst("{", "{\"unknown\":" + "[".repeat(14) + "]".repeat(14) + ","),
             original.replaceFirst("{", "{\"unknown\":\"" + "x".repeat(6 * BackupInput.MAX_RECORD_TEXT_BYTES + 2) + "\","),
             mutate { put("settings", org.json.JSONObject().put("theme", org.json.JSONArray())) },
-            mutate { getJSONArray("studyUnits").getJSONObject(0).put("notes", "x".repeat(BackupInput.MAX_RECORD_TEXT_BYTES + 1)) },
+            mutate { getJSONArray("studyUnits").getJSONObject(0).put("notes", "x".repeat(BackupInput.MAX_RECORD_TEXT_BYTES + BackupInput.APP_WORDS_BYTES + 1)) },
             mutate { getJSONArray("studyUnits").getJSONObject(0).put("title", org.json.JSONObject()) },
             mutate { getJSONArray("reviewLogs").getJSONObject(0).put("studyUnitId", id + 500) },
             mutate { getJSONArray("reviewLogs").apply { put(getJSONObject(0)) } },
@@ -592,11 +593,15 @@ class BackupRoundTripTest {
         assertEquals("the history is untouched", 1, db.reviewLogDao().getLogsForUnitOnce(unitId).size)
 
         // A library whose topics were never reviewed has no history to lose, with or without the section.
+        // The section itself is only optional in the older formats (BackupSchema).
         val unreviewed = org.json.JSONObject(json).apply {
-            remove("reviewLogs")
-            getJSONArray("studyUnits").getJSONObject(0).put("reviewCount", 0).put("lapseCount", 0).remove("lastReviewedAt")
-        }.toString()
-        assertEquals(1, BackupManager.restoreFromJson(context, unreviewed))
+            put("reviewLogs", org.json.JSONArray())
+            getJSONArray("studyUnits").getJSONObject(0).put("reviewCount", 0).put("lapseCount", 0).put("lastReviewedAt", org.json.JSONObject.NULL)
+        }
+        assertEquals(1, BackupManager.restoreFromJson(context, unreviewed.toString()))
+        unreviewed.remove("reviewLogs")
+        assertTrue(runCatching { BackupManager.restoreFromJson(context, unreviewed.toString()) }.isFailure)
+        assertEquals(1, BackupManager.restoreFromJson(context, unreviewed.put("backupVersion", 9).toString()))
     }
 
     /**
@@ -658,8 +663,11 @@ class BackupRoundTripTest {
         // Settings says "update the app", not "invalid backup" (a production review, 2026-10-10).
         assertTrue("told apart from a damaged file", result.exceptionOrNull() is BackupManager.NewerVersion)
         assertEquals("Keep me", db.studyUnitDao().getUnitById(unitId)!!.title)
-        // An older file with no model named at all is still FSRS-5, as before.
-        val legacy = org.json.JSONObject(json)
+        // An older file with no model named at all is still FSRS-5, as before; a current one always names it.
+        val unnamed = org.json.JSONObject(json)
+        unnamed.getJSONArray("studyUnits").getJSONObject(0).remove("memoryModel")
+        assertTrue(runCatching { BackupManager.restoreFromJson(context, unnamed.toString()) }.isFailure)
+        val legacy = org.json.JSONObject(json).put("backupVersion", 5)
         legacy.getJSONArray("studyUnits").getJSONObject(0).remove("memoryModel")
         BackupManager.restoreFromJson(context, legacy.toString())
         assertEquals("FSRS-5", db.studyUnitDao().getUnitById(unitId)!!.memoryModel)

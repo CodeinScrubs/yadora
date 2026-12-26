@@ -1,5 +1,7 @@
 """Prospective evidence survives mutable replay; no future reconstruction is presented as a historic prediction."""
+import contextlib
 import copy
+import io
 import json
 import math
 import os
@@ -10,12 +12,23 @@ from types import SimpleNamespace
 import forecast_audit as fa
 
 
+def stability_for(p, elapsed):
+    """The stability whose predicted recall after [elapsed] days is [p], so a snapshot agrees with its own state."""
+    decay = -fa.analyze.ym.DEFAULT_WEIGHTS[20]
+    factor = .9 ** (1 / decay) - 1
+    if p <= 0 or p >= 1:
+        return 1e-300 if p <= 0 else 1e18
+    return factor * elapsed / (p ** (1 / decay) - 1)
+
+
 def snapshot(log=1, **changes):
     fields = dict(log=log, v=1, at=1000, type="RECALL", model="FSRS-6", set=0, policy="YADORA-7", zone="Asia/Tehran",
                   p=.8, elapsed=3.0, stability=10.0, difficulty=5.0, previousInterval=3.0, previousReview=0,
                   memoryDue=900, repairDue=-1, effectiveDue=900, deferredUntil=-1, dueContext="MEMORY_DUE",
                   retention=.9, scale=1.0, memory="Good", understanding="Clear", session="TOPIC", outcome="SUBJECTIVE_POST_STUDY")
     fields.update(changes)
+    if "stability" not in changes and isinstance(fields["p"], (int, float)) and 0 <= fields["p"] <= 1 and fields["elapsed"]:
+        fields["stability"] = stability_for(fields["p"], fields["elapsed"])
     return dict(id=log, at=fields["at"], type="REVIEW_FORECAST", unitId=7,
                 detail=" ".join(f"{k}={v}" for k, v in fields.items()))
 
@@ -73,19 +86,51 @@ class ForecastAuditTest(unittest.TestCase):
         self.assertEqual(1, excluded["orphaned_after_purge_or_legacy_undo"])
 
     def test_merge_joins_on_log_id_and_uses_current_topic_for_clustering(self):
-        rows, _, issues = fa.observations(export(uid=99))
+        merge = dict(id=2, at=2000, type="MERGE", unitId=99, detail="7")
+        rows, _, issues = fa.observations(export(uid=99, events=[snapshot(), merge]))
         self.assertEqual(99, rows[0]["topic"])
         self.assertFalse(issues)
+        # Without a merge, a forecast of topic 7 cannot belong to a review of topic 99.
+        rows, _, issues = fa.observations(export(uid=99))
+        self.assertEqual([], rows)
+        self.assertIn("another topic", issues[0])
+
+    def test_a_probability_its_own_state_does_not_give_is_refused(self):
+        good = snapshot(stability=10.0, p=fa.analyze.ym.Fsrs6().retrievability(3, 10.0))
+        rows, _, issues = fa.observations(export(events=[good]))
+        self.assertEqual((1, []), (len(rows), issues))
+        for change in [dict(p=.000123), dict(elapsed=4.0), dict(stability=11.0), dict(set=5)]:
+            fields = dict(stability=10.0, p=fa.analyze.ym.Fsrs6().retrievability(3, 10.0))
+            fields.update(change)
+            rows, _, issues = fa.observations(export(events=[snapshot(**fields)]))
+            self.assertEqual([], rows, change)
+            self.assertEqual(1, len(issues), change)
+
+    def test_a_generated_export_must_be_complete_when_asked(self):
+        """The app's own export passes; without its forecasts it still passes as a phone's would, and fails when complete
+        evidence is required."""
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "sample_export.json"), encoding="utf-8") as f:
+            whole = json.load(f)
+        bare = dict(whole, eventLogs=[e for e in whole["eventLogs"] if e["type"] != "REVIEW_FORECAST"])
+        first = next(e for e in whole["eventLogs"] if e["type"] == "REVIEW_FORECAST")
+        one_short = dict(whole, eventLogs=[e for e in whole["eventLogs"] if e is not first])
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            for data, plain, strict in [(whole, 0, 0), (bare, 0, 1), (one_short, 0, 1)]:
+                path = os.path.join(tmp, "export.json")
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(data, f)
+                self.assertEqual(plain, fa.main([path, "--out", os.path.join(tmp, "o")]))
+                self.assertEqual(strict, fa.main([path, "--out", os.path.join(tmp, "o"), "--require-complete"]))
 
     def test_first_study_and_same_day_are_explicitly_excluded(self):
-        for change, reason in [(dict(type="FIRST_STUDY", dueContext="FIRST_STUDY"), "first_study"), (dict(elapsed=0), "same_day")]:
+        for change, reason in [(dict(type="FIRST_STUDY", dueContext="FIRST_STUDY"), "first_study"), (dict(elapsed=0, p=1.0), "same_day")]:
             rows, excluded, issues = fa.observations(export(events=[snapshot(**change)]))
             self.assertFalse(issues)
             self.assertEqual([], rows)
             self.assertEqual(1, excluded[reason])
 
     def test_nonfinite_invalid_duplicate_and_newer_snapshots_fail_closed(self):
-        for change in [dict(p="nan"), dict(p=1.1), dict(stability=0), dict(memory="unknown"), dict(v=2), dict(set=-1), dict(log=1.5), dict(scale=0)]:
+        for change in [dict(p="nan"), dict(p=1.1), dict(p=0), dict(stability=0), dict(memory="unknown"), dict(v=2), dict(set=-1), dict(log=1.5), dict(scale=0)]:
             rows, _, issues = fa.observations(export(events=[snapshot(**change)]))
             self.assertEqual([], rows, change)
             self.assertEqual(1, len(issues), change)
@@ -121,11 +166,14 @@ class ForecastAuditTest(unittest.TestCase):
         self.assertIsNone(fa.metrics([rows[0]])["gap"])
 
     def test_extreme_probabilities_have_finite_scores_and_inputs_are_unchanged(self):
-        for p in [0, 1]:
+        # Certainty from the model can only be 1 (its lowest stability still leaves a chance); a score of 0 is checked below.
+        for p in [fa.analyze.ym.Fsrs6().retrievability(3, 1e-300), 1]:
             e = export(events=[snapshot(p=p)], rating="Forgot")
             before = copy.deepcopy(e.data)
             summary, rows = fa.audit([e])
+            self.assertEqual(1, len(rows), summary["issues"])
             self.assertTrue(math.isfinite(fa.metrics(rows)["log_loss"]))
+            self.assertTrue(math.isfinite(fa.metrics([dict(rows[0], p=0.0, original_success=True)])["log_loss"]))
             self.assertEqual(before, e.data)
             with tempfile.TemporaryDirectory() as out:
                 fa.write(summary, rows, out)

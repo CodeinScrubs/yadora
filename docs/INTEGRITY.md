@@ -14,6 +14,7 @@ some older records.
 | Merge | Reassign the existing IDs, preserving relative save order. Later first-study rows are exposures. They do not earn another graded review. |
 | Progress totals and date ranges | `getLogsSince` uses entered timestamps and breaks ties by ID. Calendar statistics need dates. |
 | Full backup and research export | `getAllLogsOnce` enumerates across topics by timestamp then ID. Keep the IDs. When reconstructing one topic, group by topic and replay by ID. |
+| Research export and `RecomputedPredictions` | Events are read in saved order (ID), exported with their ID since v18. A correction marks predictions of the topic it was made on and, if that topic was merged LATER, of the topic its logs moved to. A copy restored from the trash and corrected afterwards has a history of its own. |
 | Correction picker | The chosen timestamp must be strictly between its saved neighbours and no later than now. If that is impossible the UI explains why and still permits rating-only corrections. The repository checks again in its transaction. |
 
 ## Model ownership
@@ -47,9 +48,21 @@ safety copy was written and nothing restored.
 
 1. The current library is written to `last_before_restore_backup.json.tmp`. If that fails, nothing else happens.
 2. The file is read record by record and validated in full.
-3. The copy from step 1 takes the place of the last safety copy (an atomic move), so a file that turns out to be
-   damaged or too large costs neither the library nor the earlier safety copy.
-4. The database is replaced in one transaction.
+3. The copy from step 1 takes the place of the last safety copy (an atomic move; the earlier one is set aside until
+   step 4 is through), so a file that turns out to be damaged or too large costs neither the library nor that copy.
+4. The database is replaced in one transaction. It first checks that the library is still the one step 1 copied: a
+   review saved from a notification while the file was being read would be in neither the copy nor the new library. If
+   it changed, nothing is replaced, the earlier safety copy goes back, and the learner is asked to try again.
+5. The settings are written.
+
+**Undo.** While a safety copy exists, Settings offers "Bring back the library from before the last restore": the copy is restored like any other file, and
+the library it replaces becomes the new copy, so the undo can itself be undone. "Delete all data" removes the copy.
+
+**Every field the app writes must be there** in a current file (format 10; `BackupSchema`, pinned to the writer by
+`RestoreSafetyTest`). A missing or wrong-kind field used to fall back to a default, so a damaged file restored as a
+library that looked right and was not. Older formats keep their defaults, because their writers left those fields out. A
+file without a single topic is refused: "Delete all data" is the way to an empty library. A setting of the wrong kind
+goes back to the app's default instead of keeping this phone's own value.
 
 The copy comes first so that the current library and the file's are never in memory together.
 
@@ -87,12 +100,13 @@ The other checks:
 | Resource | Maximum |
 |---|---:|
 | Input bytes | 512 MiB |
-| Text in one record, as UTF-8 | 1,500,000 bytes |
+| The learner's own text in one topic, as UTF-8 | 1,500,000 bytes (a file's record may hold 4,096 more, for the words the app adds) |
 | Depth, including skipped fields | 12 |
 | Sections / fields per row / characters per key | 64 / 128 / 128 |
 
 The record limit is SQLite's, not the memory's: Android reads rows through a 2 MB window, and a row past it crashes every
-screen that lists topics. The Add and Edit screen refuses to save such a topic, with a message, for the same reason.
+screen that lists topics. The Add and Edit screen refuses to save such a topic, with a message, for the same reason, and
+so does a merge whose combined text would pass the limit: whatever the app can store, its backup can restore.
 
 Read IDs, counts, timestamps, integer settings and the format version as exact JSON integers. Equivalent forms such as
 `20.0` are valid. Reject fractional values, overflow and quoted numbers. Reject duplicate keys, repeated sections,

@@ -89,7 +89,9 @@ class ProgressViewModel(repository: MedReviewRepository) : ViewModel() {
 
     // ONE query feeds every log-derived card below. Each used to run its own getLogsSince(0L), so
     // opening this screen read the whole review history four times, and four times again per write.
-    private val allLogs = repository.getLogsSince(0L)
+    // Read again when the date changes: the windows below end today, and a Progress left open past midnight kept
+    // yesterday's under today's labels.
+    private val allLogs = kotlinx.coroutines.flow.combine(repository.getLogsSince(0L), com.example.ui.dayTicks()) { logs, _ -> logs }
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
     // Counted from all logs with a FRESH 7-day window each emission, so it can't go stale overnight.
@@ -102,43 +104,14 @@ class ProgressViewModel(repository: MedReviewRepository) : ViewModel() {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
         
-    // Null = not enough data yet (the UI shows an honest "no data" state instead of a fake-perfect line).
+    /** The retention chart's days ([retentionEntries]); [model] is null when none of the last fourteen has a review. */
+    data class RetentionChart(val model: ChartEntryModel?)
+
+    // Null = no recall review at all yet (the UI says so instead of drawing a fake-perfect line).
     val retentionChartData = allLogs
-        .map { list ->
-            // DST-aware local day index (not raw UTC), so reviews land on the user's actual calendar day.
-            fun localDay(ms: Long): Int = ((ms + java.util.TimeZone.getDefault().getOffset(ms)) / (1000L * 60 * 60 * 24)).toInt()
-            val dayStats = mutableMapOf<Int, Pair<Int, Int>>()
-            for (log in list) {
-                // Retention = RECALL accuracy only. A FIRST_STUDY row's "memoryRating" is a difficulty
-                // answer, not a recall outcome — counting it would inflate/distort the retention rate.
-                if (log.logType == "FIRST_STUDY") continue
-                val day = localDay(log.reviewedAt)
-                val stat = dayStats.getOrDefault(day, Pair(0, 0))
-                // FSRS semantics: Again(Forgot) is the only failed recall — Hard IS a successful
-                // (effortful) recall. Counting Hard as forgotten contradicted the calibration card.
-                val isRetained = log.memoryRating != "Forgot"
-                dayStats[day] = Pair(stat.first + 1, stat.second + (if (isRetained) 1 else 0))
-            }
-            if (dayStats.isEmpty()) return@map null // no recall data yet — never plot a fake 100%
-            val today = localDay(System.currentTimeMillis())
-            // Only plot from the first day retention was actually measured. Carry the last REAL rate
-            // across later no-review days (flat line, not a dip), but do NOT backfill the days BEFORE
-            // any data existed — inventing a rate for days the user hadn't studied yet is a fake line.
-            val firstDataDay = dayStats.minByOrNull { it.key }!!.key
-            // The rate carried in from before the window: after a break of two weeks or more no review falls inside it, and
-            // the chart said "No data yet" with months of reviews behind it (a production review, 2026-10-10).
-            var lastRate = dayStats.filterKeys { it < today - 13 }.maxByOrNull { it.key }
-                ?.let { (_, stat) -> stat.second.toFloat() / stat.first.toFloat() * 100f } ?: -1f
-            val entries = (0..13).mapNotNull { i ->
-                val day = today - 13 + i
-                if (day < firstDataDay) return@mapNotNull null // pre-observation: leave a gap, don't invent
-                val stat = dayStats.getOrDefault(day, Pair(0, 0))
-                if (stat.first > 0) lastRate = stat.second.toFloat() / stat.first.toFloat() * 100f
-                if (lastRate < 0f) return@mapNotNull null // no data on/after firstDataDay yet in this cell
-                FloatEntry(i.toFloat(), lastRate)
-            }
-            if (entries.isEmpty()) return@map null
-            entryModelOf(entries)
+        .map { logs ->
+            if (logs.none { it.logType != "FIRST_STUDY" }) null
+            else RetentionChart(retentionEntries(logs).takeIf { it.isNotEmpty() }?.let { entryModelOf(it) })
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
@@ -201,6 +174,27 @@ class ProgressViewModel(repository: MedReviewRepository) : ViewModel() {
     val memoryModelStatus = kotlinx.coroutines.flow.combine(allLogs, parameterSets, repository.observeCorrectionEvents()) { logs, sets, events ->
         memoryModelStatusOf(logs, sets, events)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+}
+
+/**
+ * The retention chart's points: x = 0..13 is thirteen days ago to today, y the share of that day's recall reviews not
+ * answered Forgot (Hard is a recall, as everywhere). ONLY days that had such reviews: the line runs straight from one
+ * measured day to the next. It used to repeat the last rate on every later day without a review, each with a dot that says
+ * "measured" (an outside audit, 2026-12-27).
+ */
+internal fun retentionEntries(
+    logs: List<com.example.data.local.entity.ReviewLogEntity>,
+    now: Long = System.currentTimeMillis(),
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+): List<FloatEntry> {
+    val today = com.example.domain.model.ReviewDay.day(now, zone).toEpochDay()
+    return logs.asSequence()
+        // Retention = RECALL accuracy only: a first study's "memoryRating" is a difficulty answer.
+        .filter { it.logType != "FIRST_STUDY" }
+        .groupBy { com.example.domain.model.ReviewDay.day(it.reviewedAt, zone).toEpochDay() - (today - 13) }
+        .filterKeys { it in 0..13 }
+        .toSortedMap()
+        .map { (x, day) -> FloatEntry(x.toFloat(), day.count { it.memoryRating != "Forgot" } * 100f / day.size) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -386,13 +380,17 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
                         Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-                            val model = retentionData
+                            val model = retentionData?.model
                             if (model != null) {
                                 FourteenDayChart(model = model, bars = false, percent = true)
                             } else {
-                                // Honest empty state: never plot a fake-perfect 100% before real data.
+                                // Honest empty state: never plot a fake-perfect 100% before real data, nor an old rate.
                                 Text(
-                                    if (isFarsiLanguage) "هنوز داده‌ای نیست — بعد از چند مرور واقعی نمایش داده می‌شود." else if (strings.languageCode == "de") "Noch keine Daten — erscheint nach deinen ersten echten Wiederholungen." else "No data yet — appears after your first real reviews.",
+                                    if (retentionData != null) when (strings.languageCode) {
+                                        "fa" -> "در ۱۴ روز اخیر مروری ثبت نشده است."
+                                        "de" -> "In den letzten 14 Tagen keine Wiederholung."
+                                        else -> "No reviews in the last 14 days."
+                                    } else if (isFarsiLanguage) "هنوز داده‌ای نیست — بعد از چند مرور واقعی نمایش داده می‌شود." else if (strings.languageCode == "de") "Noch keine Daten — erscheint nach deinen ersten echten Wiederholungen." else "No data yet — appears after your first real reviews.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -501,16 +499,16 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
                                     // The refit retired the set in use (it no longer met the conditions it was adopted under) and
                                     // refused the new fit, so the standard weights schedule again.
                                     latest != null && status.latestRetiredActive -> when (strings.languageCode) {
-                                        "fa" -> "آخرین بررسی ${date(latest.createdAt)} با ${n(latest.availableReviews)} مرور: مدلی که بر تو برازش شده بود دیگر شرط‌هایی را که با آن پذیرفته شده بود نداشت (فاصله‌هایت را طولانی‌تر نکند و ترتیب گزینه‌های اولین ارزیابی درست بماند)، پس کنار گذاشته شد و دوباره وزن‌های استاندارد به کار می‌روند. مدل تازه هم پذیرفته نشد."
-                                        "de" -> "Zuletzt geprüft am ${date(latest.createdAt)} mit ${latest.availableReviews} Wiederholungen: Das an dich angepasste Modell erfüllte die Bedingungen nicht mehr, unter denen es übernommen wurde (deine Abstände nicht verlängern, die Reihenfolge der ersten Bewertung wahren), daher gelten wieder die Standardgewichte. Ein neues Modell wurde nicht übernommen."
-                                        else -> "Last checked ${date(latest.createdAt)} on ${latest.availableReviews} reviews: the model fitted to you no longer met the conditions it was adopted under (not lengthening your intervals, the first rating's answers in order), so the standard weights schedule again. A new fit was not adopted."
+                                        "fa" -> "آخرین بررسی ${date(latest.createdAt)} با ${n(latest.availableReviews)} مرور: مدلی که بر تو برازش شده بود دیگر شرط‌هایی را که با آن پذیرفته شده بود نداشت (فاصله‌هایت را به‌طور میانگین طولانی‌تر نکند و ترتیب گزینه‌های اولین ارزیابی درست بماند)، پس کنار گذاشته شد و دوباره وزن‌های استاندارد به کار می‌روند. مدل تازه هم پذیرفته نشد."
+                                        "de" -> "Zuletzt geprüft am ${date(latest.createdAt)} mit ${latest.availableReviews} Wiederholungen: Das an dich angepasste Modell erfüllte die Bedingungen nicht mehr, unter denen es übernommen wurde (deine Abstände im Durchschnitt nicht verlängern, die Reihenfolge der ersten Bewertung wahren), daher gelten wieder die Standardgewichte. Ein neues Modell wurde nicht übernommen."
+                                        else -> "Last checked ${date(latest.createdAt)} on ${latest.availableReviews} reviews: the model fitted to you no longer met the conditions it was adopted under (not lengthening your intervals on average, the first rating's answers in order), so the standard weights schedule again. A new fit was not adopted."
                                     }
                                     // Refused although it predicted better: the never-lengthen rule or the grade order.
                                     latest?.status == com.example.data.local.entity.MemoryParameterSetEntity.REJECTED &&
                                         latest.zScore >= com.example.domain.srs.Fsrs6Optimizer.ACCEPT_Z -> when (strings.languageCode) {
-                                        "fa" -> "آخرین بررسی ${date(latest.createdAt)} با ${n(latest.availableReviews)} مرور: مدلی که بر تو برازش شد مرورهای بعدی‌ات را بهتر پیش‌بینی کرد، اما فاصله‌هایت را طولانی‌تر می‌کرد یا ترتیب گزینه‌های اولین ارزیابی را به هم می‌زد، پس چیزی تغییر نکرد."
-                                        "de" -> "Zuletzt geprüft am ${date(latest.createdAt)} mit ${latest.availableReviews} Wiederholungen: Ein an dich angepasstes Modell sagte deine späteren Wiederholungen besser voraus, hätte aber deine Abstände verlängert oder die Reihenfolge der ersten Bewertung vertauscht, daher bleibt alles, wie es ist."
-                                        else -> "Last checked ${date(latest.createdAt)} on ${latest.availableReviews} reviews: a model fitted to you predicted your later reviews better, but it would have lengthened your intervals or put the first rating's answers out of order, so nothing changed."
+                                        "fa" -> "آخرین بررسی ${date(latest.createdAt)} با ${n(latest.availableReviews)} مرور: مدلی که بر تو برازش شد مرورهای بعدی‌ات را بهتر پیش‌بینی کرد، اما فاصله‌هایت را به‌طور میانگین طولانی‌تر می‌کرد یا ترتیب گزینه‌های اولین ارزیابی را به هم می‌زد، پس چیزی تغییر نکرد."
+                                        "de" -> "Zuletzt geprüft am ${date(latest.createdAt)} mit ${latest.availableReviews} Wiederholungen: Ein an dich angepasstes Modell sagte deine späteren Wiederholungen besser voraus, hätte aber deine Abstände im Durchschnitt verlängert oder die Reihenfolge der ersten Bewertung vertauscht, daher bleibt alles, wie es ist."
+                                        else -> "Last checked ${date(latest.createdAt)} on ${latest.availableReviews} reviews: a model fitted to you predicted your later reviews better, but it would have lengthened your intervals on average or put the first rating's answers out of order, so nothing changed."
                                     }
                                     latest?.status == com.example.data.local.entity.MemoryParameterSetEntity.REJECTED -> when (strings.languageCode) {
                                         "fa" -> "آخرین بررسی ${date(latest.createdAt)} با ${n(latest.availableReviews)} مرور: مدلی که بر تو برازش شد مرورهای بعدی‌ات را به‌طور قابل‌اعتمادی بهتر پیش‌بینی نکرد، پس چیزی تغییر نکرد."
@@ -525,9 +523,9 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
                                         else -> "The model fitted to you is no longer used; the standard weights schedule your reviews."
                                     }
                                     else -> when (strings.languageCode) {
-                                        "fa" -> "مدلی متناسب با مرورهای خودت وقتی حدود $min مرورِ یادآوری جمع شود امتحان می‌شود (تا الان ${n(status.recallReviews)}) و فقط اگر مرورهای بعدی‌ات را بهتر پیش‌بینی کند و فاصله‌هایت را طولانی‌تر نکند به کار می‌رود."
-                                        "de" -> "Ein an deine Wiederholungen angepasstes Modell wird erprobt, sobald etwa $min Abruf-Wiederholungen vorliegen (bisher ${status.recallReviews}), und nur verwendet, wenn es deine späteren Wiederholungen besser vorhersagt und deine Abstände nicht verlängert."
-                                        else -> "A model fitted to your own reviews is tried once about $min recall reviews exist (${status.recallReviews} so far), and used only if it predicts your later reviews better and does not lengthen your intervals."
+                                        "fa" -> "مدلی متناسب با مرورهای خودت وقتی حدود $min مرورِ یادآوری جمع شود امتحان می‌شود (تا الان ${n(status.recallReviews)}) و فقط اگر مرورهای بعدی‌ات را بهتر پیش‌بینی کند و فاصله‌هایت را به‌طور میانگین طولانی‌تر نکند به کار می‌رود."
+                                        "de" -> "Ein an deine Wiederholungen angepasstes Modell wird erprobt, sobald etwa $min Abruf-Wiederholungen vorliegen (bisher ${status.recallReviews}), und nur verwendet, wenn es deine späteren Wiederholungen besser vorhersagt und deine Abstände im Durchschnitt nicht verlängert."
+                                        else -> "A model fitted to your own reviews is tried once about $min recall reviews exist (${status.recallReviews} so far), and used only if it predicts your later reviews better and does not lengthen your intervals on average."
                                     }
                                 }
                                 Text(headline, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
@@ -946,6 +944,9 @@ private fun FourteenDayChart(model: ChartEntryModel, bars: Boolean, percent: Boo
         ),
         chartScrollSpec = com.patrykandpatrick.vico.compose.chart.scroll.rememberChartScrollSpec(isScrollEnabled = false),
         isZoomEnabled = false,
+        // One day per step, whatever days have a point: Vico takes the step from the points, so two measured days a week
+        // apart would leave two labels under the whole chart.
+        getXStep = { 1f },
     )
 }
 

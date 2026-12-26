@@ -156,7 +156,7 @@ class MergeUnitsTest {
         repo.mergeUnits(keep, listOf(other))!!
 
         val before = repo.getUnitById(keep)!!
-        repo.updateUnitReplayingHistory(before.copy(studiedAt = before.studiedAt - 5 * day))
+        repo.updateUnitMovingStudyDate(before.copy(studiedAt = before.studiedAt - 5 * day))
         val after = repo.getUnitById(keep)!!
 
         val freshSeed = MedScheduler.firstStudy(UnderstandingRating.Partial, false).state.stability
@@ -331,7 +331,7 @@ class MergeUnitsTest {
         // through the replay path. Same evidence, same model, two implementations.
         val projected = repo.projectOntoCurrentModel(repo.getUnitById(viaProjection)!!)
         repo.updateUnit(repo.getUnitById(viaReplay)!!.copy(memoryModel = MedScheduler.CURRENT_MODEL.id))
-        repo.updateUnitReplayingHistory(repo.getUnitById(viaReplay)!!)
+        repo.replayHistory(viaReplay)
         val replayed = repo.getUnitById(viaReplay)!!
 
         assertEquals("same stability from the same evidence", projected.stability, replayed.stability, 1e-9)
@@ -516,7 +516,7 @@ class MergeUnitsTest {
         repo.mergeUnits(keep, listOf(other))!!
         assertEquals("the merge keeps the latest review", now - 20 * day, repo.getUnitById(keep)!!.lastReviewedAt)
 
-        repo.updateUnitReplayingHistory(repo.getUnitById(keep)!!)
+        repo.replayHistory(keep)
         val after = repo.getUnitById(keep)!!
 
         assertEquals("the replay keeps it too", now - 20 * day, after.lastReviewedAt)

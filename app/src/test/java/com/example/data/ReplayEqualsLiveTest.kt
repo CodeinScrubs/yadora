@@ -463,10 +463,9 @@ class ReplayEqualsLiveTest {
         val live = repo.getUnitById(unitId)!!
         val firstLogBefore = db.reviewLogDao().getLogsForUnit(unitId).first().minByOrNull { it.reviewedAt }!!
 
-        // Pure replay via the studiedAt-edit path, but with studiedAt UNCHANGED: must reproduce state
-        // exactly (logId = -1 substitutes no rating) and must NOT invent a previousInterval for the
+        // Pure replay: must reproduce state exactly (it substitutes no rating) and must NOT invent a previousInterval for the
         // first review — the origin is still day 0.
-        repo.updateUnitReplayingHistory(live.copy(updatedAt = System.currentTimeMillis()))
+        repo.replayHistory(unitId)
         val replayed = repo.getUnitById(unitId)!!
         val firstLogAfter = db.reviewLogDao().getLogsForUnit(unitId).first().minByOrNull { it.reviewedAt }!!
 
@@ -613,7 +612,7 @@ class ReplayEqualsLiveTest {
         val unitId = repo.insertUnit(newUnit("COPD", studiedAt))
 
         val moved = studiedAt - 10 * day
-        repo.updateUnitReplayingHistory(repo.getUnitById(unitId)!!.copy(studiedAt = moved, updatedAt = now))
+        repo.updateUnitMovingStudyDate(repo.getUnitById(unitId)!!.copy(studiedAt = moved, updatedAt = now))
         val after = repo.getUnitById(unitId)!!
 
         assertEquals("unrated topic is due on its (new) study date", moved, after.nextReviewAt)
@@ -636,7 +635,7 @@ class ReplayEqualsLiveTest {
         liveReview(unitId, now - 4 * day, MemoryRating.Good, UnderstandingRating.Clear)
         val before = repo.getUnitById(unitId)!!
 
-        repo.updateUnitReplayingHistory(before.copy(studiedAt = studiedAt - 10 * day, updatedAt = now))
+        repo.updateUnitMovingStudyDate(before.copy(studiedAt = studiedAt - 10 * day, updatedAt = now))
         val after = repo.getUnitById(unitId)!!
 
         assertEquals("nextReviewAt", before.nextReviewAt, after.nextReviewAt)

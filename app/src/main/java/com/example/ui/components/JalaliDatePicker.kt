@@ -36,6 +36,10 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.i18n.PersianDate
 import java.util.Calendar
 
+/** The years the picker steps through (1921 to 2121), as the Gregorian picker stops at 1900 and 2100. */
+private const val FIRST_YEAR = 1300
+private const val LAST_YEAR = 1500
+
 /**
  * A Jalali (شمسی) date-picker dialog — the missing half of the app's Persian calendar support: dates
  * were *displayed* in Jalali but *picked* on a Gregorian grid. Backed by the round-trip-verified
@@ -45,12 +49,14 @@ import java.util.Calendar
  * this is shown, so Row order and the auto-mirrored chevrons come out correctly for free.
  *
  * @param initialMillis the date to open on (local time).
+ * @param latestMillis the last moment that may be picked (its whole day can be); null = no limit.
  * @param onConfirm called with the picked day pinned to LOCAL 9:00 — the same convention as the
  *        Gregorian picker path ([datePickerUtcToLocalDay]), so downstream scheduling is unaffected.
  */
 @Composable
 fun JalaliDatePickerDialog(
     initialMillis: Long,
+    latestMillis: Long? = null,
     onDismiss: () -> Unit,
     onConfirm: (Long) -> Unit,
 ) {
@@ -69,7 +75,18 @@ fun JalaliDatePickerDialog(
     fun digits(n: Int): String = if (persianDigits) PersianDate.faDigits(n) else n.toString()
 
     // Keep the selected day valid when navigating into a shorter month (e.g. 31 فروردین → اسفند).
-    fun clampDay() { day = day.coerceAtMost(PersianDate.jalaliMonthLength(year, month)) }
+    fun clampDay() {
+        year = year.coerceIn(FIRST_YEAR, LAST_YEAR)
+        day = day.coerceAtMost(PersianDate.jalaliMonthLength(year, month))
+    }
+    val latest = remember(latestMillis) {
+        latestMillis?.let {
+            val c = Calendar.getInstance().apply { timeInMillis = it }
+            PersianDate.gregorianToJalali(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH))
+        }
+    }
+    fun allowed(d: Int): Boolean =
+        latest == null || compareValuesBy(Triple(year, month, d), latest, { it.first }, { it.second }, { it.third }) <= 0
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -157,14 +174,15 @@ fun JalaliDatePickerDialog(
                                                 if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0f),
                                                 CircleShape,
                                             )
-                                            .clickable { day = d },
+                                            .clickable(enabled = allowed(d)) { day = d },
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
                                             digits(d),
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                            color = (if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
+                                                .copy(alpha = if (allowed(d)) 1f else 0.38f),
                                         )
                                     }
                                 }
@@ -175,7 +193,7 @@ fun JalaliDatePickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            TextButton(enabled = allowed(day), onClick = {
                 val (gy, gm, gd) = PersianDate.jalaliToGregorian(year, month, day)
                 // Local 9:00 on the picked day — same convention as the Gregorian picker path.
                 val millis = Calendar.getInstance().apply {

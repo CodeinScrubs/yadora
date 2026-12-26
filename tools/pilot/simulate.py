@@ -195,8 +195,10 @@ def priority(t: Topic, day: int, sched: Optional[ym.Fsrs6] = None) -> float:
 
 
 def priority_lateness_only(t: Topic, day: int) -> float:
-    """The score Yadora used from 2026-09-24 to 2026-09-29: lateness on the model's clock, 5 points a day."""
-    return max(day - t.model_due, 0.0) * LATENESS_PER_DAY
+    """The score Yadora used from 2026-09-24 to 2026-09-29: lateness on the model's clock, 5 points a day.
+    Counted at the hour the reviews happen, as the app counts it when the list is read. Until 2026-12-27 it was counted at
+    midnight, 0.8 of a day too little for every overdue topic (an outside audit; the effect is in RESEARCH.md §2)."""
+    return max(day + REVIEW_HOUR_FRACTION - t.model_due, 0.0) * LATENESS_PER_DAY
 
 
 def priority_before_2026_09_24(t: Topic, day: int) -> float:
@@ -327,13 +329,14 @@ def run_other(sc: Scenario, classes: List[List[int]], seed: int, daily_cost: Lis
     # costs (1, or fail_cost when forgotten), so a day can end over budget. That overspend used to be forgiven,
     # which gave this twin 2.3-2.6% more effort units than the Yadora twin (an outside audit, 2026-09-27); it now comes
     # off the next day, so the totals agree to within one review. No review's outcome is known before it starts.
-    debt = 0.0
+    debt, max_day = 0.0, 0
     for day in range(sc.days):
         for grade in classes[day]:
             t = Topic(len(topics), day, 0, 0, day)
             mem.seed(t, grade)
             topics.append(t)
         budget = budgets[day] - debt
+        reviews_before = reviews
         pool = [t for t in topics if t.last_day < day]
         if budget > 0 and pool:
             kind = order_kind
@@ -351,8 +354,9 @@ def run_other(sc: Scenario, classes: List[List[int]], seed: int, daily_cost: Lis
                 cost += c
                 reviews += 1
         debt = max(0.0, -budget)
+        max_day = max(max_day, reviews - reviews_before)
         know.append(knowledge(mem, topics, day))
-    return finish(sc, mem, topics, know, reviews, cost, 0)
+    return finish(sc, mem, topics, know, reviews, cost, max_day)
 
 
 def finish(sc, mem, topics, know, reviews, cost, max_day) -> Result:
@@ -436,9 +440,9 @@ def standard_scenarios() -> List[Scenario]:
         Scenario("baseline: oldest-first cycle", baseline="cycle", **base),
         Scenario("baseline: saves all modeled review effort for a 4-week cram", baseline="cram", **base),
         Scenario("baseline: half spread, half crammed", baseline="half-cram", **base),
-        Scenario("announced exam: both push 30 topics/day for the last 4 weeks (other: random before)",
+        Scenario("announced exam: days topped up to 30 topics for the last 4 weeks, equal effort (other: random before)",
                  sweep_days=28, sweep_capacity=30, **base),
-        Scenario("announced exam: both push 30 topics/day for the last 4 weeks (other: oldest-first before)",
+        Scenario("announced exam: days topped up to 30 topics for the last 4 weeks, equal effort (other: oldest-first before)",
                  sweep_days=28, sweep_capacity=30, baseline="cycle", **base),
         Scenario("learner forgets 2x faster (k=0.5)", k_true=0.5, **base),
         Scenario("learner forgets 2x slower (k=2)", k_true=2.0, **base),
