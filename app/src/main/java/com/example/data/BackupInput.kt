@@ -24,6 +24,13 @@ internal class BackupInput(private val limits: Limits = Limits()) {
          */
         const val MAX_RECORD_TEXT_BYTES = 1_500_000
 
+        /**
+         * What the reader allows on top of [MAX_RECORD_TEXT_BYTES] for the app's OWN words in a record (its state, model,
+         * study type). The limit is on what the learner wrote, and the reader counted these too: a topic saved exactly at
+         * the limit made a backup that no phone would restore (an outside audit, 2026-12-27).
+         */
+        const val APP_WORDS_BYTES = 4_096
+
         /** The share of the app's memory a restore may fill; the rest is the app itself and the replacement. */
         fun heapBudget(maxMemory: Long = Runtime.getRuntime().maxMemory()): Long = maxMemory / 100 * 60
 
@@ -39,6 +46,16 @@ internal class BackupInput(private val limits: Limits = Limits()) {
     class Limit : IllegalArgumentException("Backup exceeds what this phone can restore")
 
     private val sections = HashSet<String>()
+
+    /** The section names read so far. */
+    val seen: Set<String> get() = sections
+
+    /**
+     * The first record that lacks a field the current writer always writes, or holds the wrong kind of value there
+     * ([BackupSchema]). Judged by [BackupManager] once the file's version is known: older formats had fewer fields.
+     */
+    var damage: String? = null
+        private set
 
     /**
      * The same few words fill every review ("Good", "FSRS-6", "RECALL"): one copy of each, not one per row. It starts
@@ -68,7 +85,10 @@ internal class BackupInput(private val limits: Limits = Limits()) {
 
         fun text(value: String) = charge(40L + if (value.all { it.code in 1..0x7F }) value.length.toLong() else value.length * 2L)
 
-        fun recordText(utf8Bytes: Long) { if (utf8Bytes > MAX_RECORD_TEXT_BYTES) refuse() }
+        /** [utf8Bytes]: the learner's own texts in one record; a reader that also counts the app's words says so. */
+        fun recordText(utf8Bytes: Long, withAppWords: Boolean = false) {
+            if (utf8Bytes > MAX_RECORD_TEXT_BYTES + if (withAppWords) APP_WORDS_BYTES else 0) refuse()
+        }
 
         fun rows(section: String, added: Int) = charge(
             added * when (section) {
@@ -147,7 +167,7 @@ internal class BackupInput(private val limits: Limits = Limits()) {
             var value = scalar(reader, name)
             if (value is String) {
                 textBytes += utf8Size(value)
-                limits.recordText(textBytes)
+                limits.recordText(textBytes, withAppWords = true)
                 val known = words[value]
                 if (known != null) value = known
                 else {
@@ -167,7 +187,9 @@ internal class BackupInput(private val limits: Limits = Limits()) {
         var index = 0
         while (reader.hasNext()) {
             limits.rows(section, added = 1)
-            consume(index++, record(reader))
+            val row = record(reader)
+            if (damage == null) BackupSchema.damagedField(section, row)?.let { damage = "$section ${index + 1}: $it" }
+            consume(index++, row)
         }
         reader.endArray()
     }

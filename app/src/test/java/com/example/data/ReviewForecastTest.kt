@@ -79,8 +79,8 @@ class ReviewForecastTest {
         val original = forecasts()
         repo.editReviewRating(id, a.logId, MemoryRating.Hard, UnderstandingRating.Partial)
         assertEquals(original, forecasts())
-        val unit = repo.getUnitById(id)!!
-        repo.updateUnitReplayingHistory(unit.copy(studiedAt = start - day))
+        repo.replayHistory(id)
+        repo.updateUnitMovingStudyDate(repo.getUnitById(id)!!.copy(studiedAt = start - day))
         assertEquals(original, forecasts())
         // The mutable replay did change, demonstrating that the immutable evidence is doing real work.
         assertEquals("Hard", db.reviewLogDao().getLogsForUnitOnce(id).single { it.id == a.logId }.memoryRating)

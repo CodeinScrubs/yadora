@@ -76,33 +76,39 @@ binds for long only in the heavy-load row, which gained 0.3 points. Elsewhere Ya
 0.2, and the gains by −0.2 to +0.8: the order also decides which random draw each review receives, and every
 other twin's modeled effort follows the Yadora twin's.
 
+Re-run on 2026-12-27: an outside audit found that the simulator counted lateness at midnight and due dates at the
+evening hour, 0.8 of a day apart, where the app uses one clock. It decides only between topics close to the cutoff of a
+full day. Yadora's own quiz moved by at most 0.1 point and the gains by −0.7 to +0.4, the draws again. The tables of §2,
+§2.1 and §2.3 are that run; §2.4 and §2.5 were not repeated, since the change is inside their noise.
+
 | scenario | Yadora twin | other twin | gain | Yadora wins | average over the year (Yadora / other) |
 |---|---|---|---|---|---|
-| other twin reviews at random | 95.3% | 88.6% | **+6.7** | 8/8 | 95.6% / 90.0% |
-| other twin reviews what was studied recently | 95.3% | 90.0% | **+5.3** | 8/8 | 95.6% / 91.1% |
-| other twin cycles, oldest first (the disciplined no-app student) | 95.3% | 90.3% | **+5.0** | 8/8 | 95.6% / 91.7% |
-| learner forgets 2× faster than the model assumes | 95.2% | 87.8% | **+7.4** | 8/8 | 95.4% / 88.9% |
-| learner forgets 2× slower | 95.8% | 90.0% | **+5.8** | 8/8 | 96.1% / 91.4% |
-| 30% of forgotten reviews rated Hard (inflated ratings) | 93.8% | 86.3% | **+7.5** | 8/8 | 94.3% / 88.2% |
-| skips 30% of days | 95.3% | 88.4% | **+6.9** | 8/8 | 95.5% / 89.9% |
-| 3-week holiday mid-year | 95.3% | 88.4% | **+6.9** | 8/8 | 95.5% / 89.6% |
-| all at once: forgets 2× faster, 30% inflated, skips 30%, disciplined other twin | 92.7% | 86.5% | **+6.2** | 8/8 | 93.1% / 88.3% |
-| heavy load: 6 new topics a day, daily limit 30 | 94.3% | 85.9% | **+8.4** | 8/8 | 95.3% / 89.0% |
+| other twin reviews at random | 95.3% | 88.3% | **+7.0** | 8/8 | 95.7% / 90.0% |
+| other twin reviews what was studied recently | 95.3% | 90.0% | **+5.3** | 8/8 | 95.7% / 91.2% |
+| other twin cycles, oldest first (the disciplined no-app student) | 95.3% | 90.7% | **+4.7** | 8/8 | 95.7% / 91.9% |
+| learner forgets 2× faster than the model assumes | 95.2% | 87.4% | **+7.8** | 8/8 | 95.4% / 88.8% |
+| learner forgets 2× slower | 95.8% | 90.3% | **+5.4** | 8/8 | 96.1% / 91.7% |
+| 30% of forgotten reviews rated Hard (inflated ratings) | 93.7% | 86.9% | **+6.8** | 8/8 | 94.3% / 88.5% |
+| skips 30% of days | 95.4% | 88.5% | **+6.9** | 8/8 | 95.5% / 89.7% |
+| 3-week holiday mid-year | 95.3% | 88.8% | **+6.6** | 8/8 | 95.5% / 89.8% |
+| all at once: forgets 2× faster, 30% inflated, skips 30%, disciplined other twin | 92.7% | 86.2% | **+6.5** | 8/8 | 93.0% / 87.8% |
+| heavy load: 6 new topics a day, daily limit 30 | 94.3% | 85.6% | **+8.7** | 8/8 | 95.2% / 89.0% |
 
 Put as forgetting, the Yadora twin forgets 4.7% of the year's topics. The random-review twin forgets
-11.4% and the disciplined cycler 9.7%. That is **about half the forgetting for the same modeled review effort**.
+11.7% and the disciplined cycler 9.3%. That is **about half the forgetting for the same modeled review effort**.
 
 ### 2.1 The one way the other twin can win, and what closed it
 
 If the other twin saves **all** review time for a four-week cram right before an **announced** exam, they
-score higher on that day: 98.2% vs 95.3%, or 96.8% when only half is saved. But the cram needs **200**
-(or 100) topic reviews a day for four weeks, which is not humanly possible for real medical topics. And
-the crammer's knowledge averages **66.6%** over the year (84.3% for half), against Yadora's 95.6%. In
+score higher on that day: 98.4% vs 95.3%, or 97.0% when only half is saved. But the cram needs **200**
+(or 100) topic reviews a day for four weeks (230 and 131 on the busiest day), which is not humanly possible for real medical topics. And
+the crammer's knowledge averages **66.6%** over the year (84.3% for half), against Yadora's 95.7%. In
 clinical terms, the crammer knows it on exam day and not the rest of the year.
 
-The realistic version gives both twins the same daily effort budget all year and the same final push: 30 topics
-a day for the last four weeks. The Yadora twin spends its push on the topics predicted weakest; the other
-twin reviews everything oldest-first. **Yadora wins again: 96.5% vs 91.8%, 8/8** (91.9% if the other
+The realistic version gives both twins the same daily effort budget all year and the same final push: in the last
+four weeks the Yadora twin tops each day up to 30 topics (a day with more than 30 due does them all; the busiest day of the
+year had 33), and the other twin gets the same effort (its busiest day: 35 reviews). The Yadora twin spends its push on the topics predicted weakest; the other
+twin reviews everything oldest-first. **Yadora wins again: 96.5% vs 92.1%, 8/8** (91.9% if the other
 twin reviewed at random before the push).
 
 Until now, reviewing ahead in Yadora meant opening topics one at a time from the Library. So the app now
@@ -114,12 +120,12 @@ decision that the exam date feeds nothing stands.
 ### 2.2 What inflated ratings cost
 
 Rating 30% of forgotten reviews as Hard still leaves the Yadora twin ahead of the other twin at equal
-time. But it costs the learner 1.5 points of absolute knowledge (95.3 → 93.8%), because the scheduler
-stretches intervals on topics that had actually been lost. At 60% the cost is 3.3 points. Until 2026-09-28
+time. But it costs the learner 1.6 points of absolute knowledge (95.3 → 93.7%), because the scheduler
+stretches intervals on topics that had actually been lost. At 60% the cost is 3.4 points. Until 2026-09-28
 it was 2.6 and 7.3: the calibration read the generous ratings as slower forgetting and stretched every
 interval on top; it no longer lengthens intervals (§2.7). **Inflated ratings can undermine this policy; the relative importance of rating errors and individual
-parameters in real users has not been measured here.** The review screen already asks what the
-learner had *before* rereading, and each button says what it means. The pilot now checks ratings against
+parameters in real users has not been measured here.** The review screen
+asks for one fixed point (Forgot when most of it was gone on coming back, even if it is clear now), and each button says what it means. The pilot now checks ratings against
 question scores (D6).
 
 ### 2.3 The retention target
@@ -128,16 +134,16 @@ Same twins, the Yadora twin at different targets, the other twin given the same 
 
 | target | Yadora twin | other twin | gain | reviews per topic per year |
 |---|---|---|---|---|
-| 0.80 | 90.0% | 84.1% | +5.9 | 3.8 |
-| 0.85 | 92.8% | 86.0% | +6.8 | 4.5 |
-| **0.90** | **95.3%** | 88.6% | **+6.7** | 6.0 |
-| 0.93 | 96.8% | 90.5% | +6.2 | 7.5 |
-| 0.95 | 97.7% | 92.2% | +5.5 | 9.7 |
-| 0.97 | 98.6% | 94.6% | +4.0 | 14.3 |
+| 0.80 | 89.9% | 83.6% | +6.2 | 3.7 |
+| 0.85 | 92.8% | 86.1% | +6.7 | 4.6 |
+| **0.90** | **95.3%** | 88.3% | **+7.0** | 6.1 |
+| 0.93 | 96.7% | 90.5% | +6.3 | 7.4 |
+| 0.95 | 97.7% | 92.5% | +5.2 | 9.6 |
+| 0.97 | 98.6% | 94.5% | +4.1 | 14.2 |
 
 The advantage of scheduling at equal modeled review effort is largest at 0.85–0.90 (a tie within noise). 0.90 stays the
 default: it knows 2.5 points more than 0.85 for 1.3× the reviews. Higher targets buy absolute knowledge at a
-steep price: 0.95 gives +2.4 points for 1.6× the reviews, 0.97 gives +3.3 points for 2.4×. That matches the
+steep price: 0.95 gives +2.4 points for 1.6× the reviews, 0.97 gives +3.3 points for 2.3×. That matches the
 Settings guide.
 
 ### 2.4 The remaining scheduling choices, tested one at a time
@@ -344,6 +350,26 @@ forgetter (−0.1 points); elsewhere Yadora leads by 0.5–1.4. The bigger diffe
 its weakest tenth at 72–83% on exam day, against Yadora's 90–92%. That is why "no topic left behind" is a claim only a model-based schedule can make. Plain
 FSRS-6 at equal modeled review effort matches Yadora's tail; Yadora's lead over it is the per-user calibration (largest for learners
 the defaults misjudge) and the final push, which a plain FSRS app has no feature for.
+
+**One year, and a better-played ladder** (an outside audit's experiment, re-run here on 2026-12-27 with the same numbers).
+Three new topics on 6 days a week for one year, no push, 32 paired seeds. Both twins meet the same draws (a topic's n-th
+review uses the same random number in both), and the ladder twin spends Yadora's modeled effort of each day on the topics
+furthest past their step (days since the last review ÷ the step's gap), a stronger use of a ladder than serving the oldest
+date first. Yadora / ladder, and the difference:
+
+| learner | average on the last day | weakest tenth | average 90 days later, nobody reviewing | weakest tenth then |
+|---|---|---|---|---|
+| as the defaults assume | 95.31 / 95.72% (**−0.41**) | 90.7 / 84.9% (**+5.8**) | 87.4 / 88.0% (−0.7) | 69.4 / 65.3% (+4.2) |
+| forgets 2× faster | 95.10 / 95.35% (**−0.25**) | 90.3 / 83.8% (**+6.5**) | 86.0 / 86.6% (−0.6) | 65.8 / 62.5% (+3.4) |
+| forgets 2× slower | 95.76 / 96.35% (**−0.58**) | 91.6 / 87.7% (**+3.8**) | 88.9 / 89.7% (−0.8) | 73.5 / 69.7% (+3.8) |
+
+The weakest tenth is higher with Yadora in all 32 seeds of every row; the average is higher with the ladder in 23 to 31 of
+them. So a learner who keeps a sensible ladder exactly, at the same effort, does as well on the average as a model-based
+schedule and a little better. The order matters more than the horizon: the ladder of the two-year table, which serves the
+oldest date first, stays 0.3 points BELOW Yadora over one year as well (95.0 against 95.3%, 8 seeds, Yadora ahead in 6) and
+its weakest tenth at 77.6%. What the model buys is the weakest
+topics, and not having to keep the ladder well. Where the daily limit binds all year (10 a day; the audit's run, not
+repeated here) both signs turn: average +0.7, weakest tenth −1.3. The usual limits apply: the simulated memory is FSRS-6 itself, and nobody has compared real students.
 
 **Checked on the real code.** `TwoYearSoakTest` runs the same case through the app itself:
 

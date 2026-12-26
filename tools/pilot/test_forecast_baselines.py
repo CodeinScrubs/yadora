@@ -128,7 +128,7 @@ class ForecastBaselineTest(unittest.TestCase):
         for i in range(1, 81):
             rating = "Forgot" if i % 10 == 0 else "Good"
             logs.append(dict(id=i, studyUnitId=i % 25, reviewedAt=1000, memoryRating=rating, understandingRating="Clear"))
-            events.append(snapshot(log=i, p=.5, memory=rating))
+            events.append(dict(snapshot(log=i, p=.5, memory=rating), unitId=i % 25))
         exported = SimpleNamespace(participant="A", data=dict(reviewLogs=logs, eventLogs=events))
         before = copy.deepcopy(exported.data)
         summary, rows = fa.audit([exported])

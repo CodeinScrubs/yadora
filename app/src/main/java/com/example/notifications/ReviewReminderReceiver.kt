@@ -203,10 +203,17 @@ class ReviewReminderReceiver : BroadcastReceiver() {
                                         runCatching { runBlocking { TopicNotifications.postAll(appContext) } }
                                         NotificationScheduler.scheduleDailyReminder(appContext)
                                     } else {
-                                        // Due count changed between the count and the richer fetch, or the OS
-                                        // cannot post. Do not manufacture a zero-due reminder or duplicate chain.
                                         outcome = "not_posted"
-                                        NotificationScheduler.scheduleNextDayReminder(appContext)
+                                        if (!NotificationScheduler.reminderCanShow(appContext)) {
+                                            // The reminder's channel is off. The topics have their own, and the day's
+                                            // later slots stay armed, as when the reminder comes.
+                                            runCatching { runBlocking { TopicNotifications.postAll(appContext) } }
+                                            NotificationScheduler.scheduleDailyReminder(appContext)
+                                        } else {
+                                            // Due count changed between the count and the richer fetch, or the OS
+                                            // cannot post. Do not manufacture a zero-due reminder or duplicate chain.
+                                            NotificationScheduler.scheduleNextDayReminder(appContext)
+                                        }
                                     }
                                 } else {
                                     // Caught up: stop waking every ~3h; arm only tomorrow's reminders.

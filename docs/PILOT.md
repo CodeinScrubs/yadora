@@ -89,7 +89,8 @@ The file (`yadora_research_YD-XXXX-XXXX_<date>.json`):
 
 - **Contains:** every review's timing, ratings, predictions and intervals, methods, scores, settings,
   model parameters, optional minutes and the 60+ flag (v17), subject and collection names, app version, device model and
-  Android version; time zone; the last crash log; the research ID; every reminder alarm (when it was due, how
+  Android version; time zone; where the last crash happened (error types and code lines, without the messages, which can quote
+  what was typed; v18); the research ID; every reminder alarm (when it was due, how
   late it came, whether the phone was in Doze) and what the phone allowed reminders to do when the file was made
   (notifications, exact alarms, battery optimization, standby bucket); each tap on a reminder, the alarm or the widget
   that opened the app; and every corrected rating with the answer it replaced.
@@ -138,6 +139,9 @@ The toolkit checks itself: `python3 tools/pilot/test_yadora_model.py` and `pytho
 
 ## Decision rules (fixed before the data exists)
 
+Amended on 2026-12-27, before any pilot data, after an outside audit fed the toolkit files that made a rule say OK or
+LOOK for the wrong reason (D1, D2, D4, D5, D8, D9, D10, D11; what changed is under the table). No threshold moved.
+
 Each rule gets one verdict:
 
 - **OK**: no change indicated.
@@ -150,17 +154,35 @@ settled decision in CLAUDE.md stays settled unless the owner reopens it.
 
 | id | question | threshold | if LOOK |
 |---|---|---|---|
-| D1 | Did every phone schedule exactly what the rules say? | 0 replay mismatches, 0 self-check issues | BUG. Find the phone, the build and the log in `report.md` §2. A time-zone change is the one benign cause. |
+| D1 | Did every phone schedule exactly what the rules say? | 0 replay mismatches, 0 self-check issues, and a whole file | BUG. Find the phone, the build and the log in `report.md` §2. A time-zone change is the one benign cause. |
 | D2 | Does reported recall match the calibrated prediction? | within 5 points, n ≥ 300 and ≥ 20 effective topic clusters; without a clustered interval WAIT, even for a small point gap; past 5 points it is LOOK only if the topic-clustered 95% interval of the gap excludes 0, otherwise WAIT (amended 2026-10-03). Judged for the published defaults pooled and for each learner's personal set on its own: a set's id is local to one phone (2026-10-03) | The per-user calibration is not keeping up. Check D4 before touching it. |
 | D3 | First review after a Hard / Medium / Easy first rating: close to predicted? | n ≥ 60 per rating; LOOK when more than 7 points below, or more than 5 points above AND over 95% recalled | Compare "implied S0" with the default. Simulate a first-study prior for topics, or a different cap, before changing either. |
-| D4 | Do most learners forget systematically faster or slower than the defaults? | most raw scales inside 0.8–1.25, ≥ 3 participants | A population prior for the calibration, or a Yadora default weight set (see D5). |
+| D4 | Do most learners forget systematically faster or slower than the defaults? | most raw scales inside 0.8–1.25, among ≥ 3 participants with ≥ 100 evidence reviews each; LOOK only if most of them are outside on the same side with an interval that leaves out 1, otherwise WAIT | A population prior for the calibration, or a Yadora default weight set (see D5). |
 | D5 | Does the pooled refit beat the defaults on held-out reviews? | one-sided paired z ≥ 2.33 (the app's own bar), with the first-rating grades in order and intervals no longer than the defaults' (the app's two other conditions, added 2026-10-03) | A candidate Yadora default set. It ships only under a new parameter-set id, after the goldens and replay tests, and never overwrites FSRS-6's published defaults. |
 | D6 | Do memory ratings follow question scores? | rank correlation ≥ 0.3, n ≥ 50 | Ratings are noisy or inflated. Change the rating copy first (the cheapest fix). Consider suggesting a rating from the score, never overriding it. |
 | D7 | After a Questions review, does the next one go better than after a Reading one? | difference < 5 points within learners, n ≥ 100 each; a topic-clustered interval is required (≥ 20 effective topic clusters overall, ≥ 2 effective topics per learner/method). At 5+ points it is LOOK only if the interval excludes 0; with no interval it is WAIT. | Investigate source, timing, topic and rating differences. This is an observational association. A method-specific gain needs a separate prospective validation; refitting these same observations cannot establish causality. |
-| D8 | Are fewer than 25% of reviews more than 3 days late? | < 25%, n ≥ 100 | Adherence or reminder problem, not a model problem. Check the reminder events per phone. |
+| D8 | Are fewer than 25% of reviews more than 3 days late? | < 25% of the reviews with a known date plus the topics still waiting at export, n ≥ 100 | Adherence or reminder problem, not a model problem. Check the reminder events per phone. |
 | D9 | Are at least 80% of first ratings given on the study day? | ≥ 80%, n ≥ 50 | The first-rating flow is being skipped. Look at "Save and rate now" and the Today prompt. |
-| D10 | Are fewer than 40% of successful reviews answered Partial/Confused? | < 40%, n ≥ 100 | The repair clock is adding a lot of load. Check its backoff in simulation. |
-| D11 | Did every phone deliver a reminder on at least 95% of days, and at least 95% within 10 minutes of their time? | per phone with ≥ 14 days of reminder data (export v13+) | A phone that drops or delays reminders. Read its "health at export" in `report.md` §3 first (battery optimization, exact alarms, standby bucket) and fix that phone's settings. If they were right, it is a bug in the reminder path: a missed reminder is a product failure. |
+| D10 | Are fewer than 40% of successful reviews answered Partial/Confused? | < 40% of the successful reviews that carry an answer, n ≥ 100 | The repair clock is adding a lot of load. Check its backoff in simulation. |
+| D11 | Did every phone deliver a reminder on at least 95% of days, and at least 95% within 10 minutes of their time? | per phone with ≥ 14 days of reminder data (export v13+); a day on which Android refused every reminder counts as missed; WAIT when no alarm says how late it came | A phone that drops or delays reminders. Read its "health at export" in `report.md` §3 first (battery optimization, exact alarms, standby bucket) and fix that phone's settings. If they were right, it is a bug in the reminder path: a missed reminder is a product failure. |
+
+What the 2026-12-27 amendments changed, each with a test in `tools/pilot/test_analyze.py`:
+
+- **D1** also asks whether the file is whole. The replay judges only the logs it is given, so a file that had lost most
+  of its logs, held an id twice or named a scheduler nobody wrote still read "0 mismatches, OK". What was not compared
+  (merged topics, logs of an older model) is now named beside the verdict.
+- **D2** and the calibration tables leave out a second look on the same day. FSRS-6 predicts it at 100% by construction
+  and it is answered minutes later, so it says nothing about delayed recall.
+- **D4** needs evidence per learner. Three learners with one review each used to give three raw scales of 4.00 and a LOOK.
+- **D5**'s time split counts only the reviews the fit scores, and the report lists the held-out reviews per participant.
+- **D8** reads the date the app stored with the review (export v15+) instead of rebuilding it, leaves out reviews of
+  unknown timing, and counts topics still waiting more than 3 days after their date. Before, the share improved when a
+  learner stopped coming back to the hard topics.
+- **D9** counts a first rating as given on the study day only if it was SAVED that day (`loggedAt`, v16+). One saved later
+  and dated back is reported on its own.
+- **D10** divides by the successful reviews that carry an answer. With no answers at all it read "0%, OK".
+- **D11** counts a day whose reminders Android refused to post (the outcome `not_posted`) as missed. An unknown lateness
+  used to read as on time.
 
 Why these thresholds:
 
@@ -215,7 +237,7 @@ few learners, silence is not proof that nothing is wrong.
 |---|---|---|---|
 | D2 | 300 reviews; the design effect of the gap was 2.1 on the fixture's simulated learner | under 1% if the reviews were independent, about 4% at a design effect of 2 (before the 2026-10-03 interval requirement, which removes most of that) | an 8-point gap about 9 times in 10 |
 | D3 | 60 first reviews per first rating: a standard error of 4–5 points | about 13% at 90% predicted | a 10-point shortfall 7 times in 10, a 15-point one 9 in 10 |
-| D4 | per learner, 150–600 evidence reviews (an average learner's raw scale falls outside 0.8–1.25 about half the time at 150, a fifth at 600) | with 5 learners, 24% at 150 reviews each, 10% at 300, 2% at 600; with 10 learners, 5% / 1% / 0% | with 300+ evidence reviews each: a group whose scale is truly 0.75 (or 1.35) about 2 times in 3, 0.6 (or 1.7) nearly always |
+| D4 (the scale threshold alone, before the 2026-12-27 interval requirement, which lowers both columns) | per learner, 150–600 evidence reviews (an average learner's raw scale falls outside 0.8–1.25 about half the time at 150, a fifth at 600) | with 5 learners, 24% at 150 reviews each, 10% at 300, 2% at 600; with 10 learners, 5% / 1% / 0% | with 300+ evidence reviews each: a group whose scale is truly 0.75 (or 1.35) about 2 times in 3, 0.6 (or 1.7) nearly always |
 | D6 | 50 scored reviews | a true rank correlation of 0.5 reads below 0.3 6% of the time | a true correlation of 0.1 is flagged 92% of the time, 0.2 76% |
 | D7 | 100 independent next-review outcomes after each method, within learners | 24% on the old 5-point threshold alone; 5% with the interval requirement, **in the independent-review simulation only** | a true 10-point difference 65% of the time (92% at 200 each), in that simulation; repeated topics do not provide this independent sample size |
 

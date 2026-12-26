@@ -16,7 +16,7 @@ recall. An optional question score is self-entered and is not an independent ass
 Read `reviewedAt` as the date of the study or review and `loggedAt` as the save time where available.
 A correction can change the former. Replay each topic by saved log ID. See `AnalyticsExporter.kt` fields
 `historyOrder`, `loggedAt`, `studyMinutes` and `studyMinutesCensored`. The optional 60+ estimate is a lower
-bound in both v16 and v17. Only v17 writes the flag. The scheduler and replay use the recorded policy and parameter
+bound from v16 on; v17 and later write the flag, and v18 (27 December 2026) gives each event its saved id. The scheduler and replay use the recorded policy and parameter
 set for each log. The implementation lives in `MedScheduler.kt` and `yadora_model.py`. Pilot status remains unconfirmed.
 
 ## 0. What we need, and the standard
@@ -211,7 +211,7 @@ replays every exported review exactly.
 learner's true memory is FSRS-6 itself.
 
 - **Against no schedule.** At equal review time, a simulated student following Yadora beats one who reviews
-  without a schedule by 5.0 to 8.4 points on a quiz a year later.
+  without a schedule by 4.7 to 8.7 points on a quiz a year later.
 - **Inflated ratings.** These are the largest loss a learner controls. If 30% of lapses are rated Hard, the
   student loses 1.5 points (2.6 before the "never lengthen" rule).
 - **A perfect model.** An oracle that knows the learner's true memory adds at most about 0.3 points for an

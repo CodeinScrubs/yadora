@@ -47,6 +47,8 @@ object AutoBackup {
     const val PREF_TREE_URI = "auto_backup_tree_uri"
     const val PREF_LAST_OK_AT = "auto_backup_last_ok_at"
     const val PREF_LAST_OK_FILE = "auto_backup_last_ok_file"
+    /** The last backup is bigger than this phone could restore (BackupInput): written all the same, and said in Settings. */
+    const val PREF_LAST_TOO_LARGE = "auto_backup_last_too_large"
     const val PREF_LAST_ERROR_AT = "auto_backup_last_error_at"
     const val PREF_LAST_ERROR = "auto_backup_last_error"
     private const val PREF_BACKUP_OWNER = "auto_backup_owner"
@@ -216,6 +218,7 @@ object AutoBackup {
             // A new folder has no backup yet: the last good one was written somewhere else.
             remove(PREF_LAST_OK_AT)
             remove(PREF_LAST_OK_FILE)
+            remove(PREF_LAST_TOO_LARGE)
         }
         schedule(context)
     }
@@ -282,6 +285,9 @@ object AutoBackup {
         val tree = treeUri(context) ?: return Outcome.Skipped("automatic backup is off")
         val now = System.currentTimeMillis()
         if (!shouldWrite(force, now, prefs.getLong(PREF_LAST_OK_AT, 0L))) return Outcome.Skipped("already backed up today")
+        // writeBackup always writes the whole library and says whether this phone could read it back; that answer was
+        // dropped here, so the daily backup said "saved" where the manual one warned (an outside audit, 2026-12-27).
+        var restorableHere = true
         val outcome = try {
             val app = context.applicationContext as MedReviewApplication
             val count = app.database.studyUnitDao().countAllOnce()
@@ -292,7 +298,7 @@ object AutoBackup {
                 prefs.edit { putString(PREF_BACKUP_OWNER, id.toString()) }
             }
             writeInto(SafFolder(context, tree), owner, LocalDateTime.now(ZoneId.systemDefault()), count) { out ->
-                BackupManager.writeBackup(context, out)
+                restorableHere = BackupManager.writeBackup(context, out)
             }
         } catch (t: Throwable) {
             // Typically a SecurityException: the folder was deleted or its permission revoked.
@@ -303,6 +309,7 @@ object AutoBackup {
                 is Outcome.Written -> {
                     putLong(PREF_LAST_OK_AT, now)
                     putString(PREF_LAST_OK_FILE, outcome.name)
+                    putBoolean(PREF_LAST_TOO_LARGE, !restorableHere)
                     remove(PREF_LAST_ERROR_AT)
                     remove(PREF_LAST_ERROR)
                 }

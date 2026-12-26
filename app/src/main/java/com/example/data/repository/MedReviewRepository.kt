@@ -29,7 +29,7 @@ class MedReviewRepository(
     val allSystems: Flow<List<SystemEntity>> = categoryDao.getAllSystems()
 
     suspend fun insertSubject(name: String, colorHex: String? = null): Long {
-        return categoryDao.insertSubject(SubjectEntity(name = name, colorHex = colorHex))
+        return categoryDao.insertSubject(SubjectEntity(name = name.take(MAX_SUBJECT_NAME), colorHex = colorHex))
     }
 
     suspend fun insertSystem(name: String): Long {
@@ -52,10 +52,14 @@ class MedReviewRepository(
     /**
      * True when an active topic with the same title AND the same distinguishing details already
      * exists (so it's a real duplicate). Same title but a different subject/notes/source is allowed —
-     * the user is deliberately keeping two related-but-distinct topics.
+     * the user is deliberately keeping two related-but-distinct topics. So is the same title with another
+     * scope ([recallPrompt], "What does this topic cover?"), which is the field that exists to tell two such
+     * topics apart, when BOTH say one: a topic without a scope covers its whole title, so it still counts as the
+     * same one (an outside audit, 2026-12-27).
      */
-    suspend fun isDuplicate(title: String, subjectId: Long?, notes: String?, source: String?, excludeId: Long = 0L): Boolean {
+    suspend fun isDuplicate(title: String, subjectId: Long?, notes: String?, source: String?, excludeId: Long = 0L, recallPrompt: String? = null): Boolean {
         fun norm(s: String?) = TopicTitle.normalize(s ?: "")
+        fun differentScope(a: String?, b: String?) = !a.isNullOrBlank() && !b.isNullOrBlank() && norm(a) != norm(b)
         // Scanned in Kotlin rather than matched in SQL: SQLite compares bytes with an ASCII-only
         // lower(), which cannot see that Persian text typed on two different keyboards is the same
         // word (see TopicTitle). One in-memory pass over active topics on save is cheap; missing the
@@ -65,12 +69,28 @@ class MedReviewRepository(
             u.id != excludeId &&
                 u.subjectId == subjectId &&
                 norm(u.notes) == norm(notes) &&
-                norm(u.source) == norm(source)
+                norm(u.source) == norm(source) &&
+                !differentScope(u.recallPrompt, recallPrompt)
         }
     }
 
     suspend fun insertUnit(unit: StudyUnitEntity): Long {
+        requireStorable(unit)
         return studyUnitDao.insertUnit(unit)
+    }
+
+    /** A topic's texts together are more than a row can carry; nothing was written. */
+    class TextTooLong : IllegalStateException("This topic's text is too long to store")
+
+    /**
+     * Past this size Android cannot read the row back and a backup holding it cannot be restored
+     * ([com.example.data.BackupInput.MAX_RECORD_TEXT_BYTES]). The Add and Edit screens say so before they save; this is the
+     * same limit for every other way a row can grow.
+     */
+    private fun requireStorable(unit: StudyUnitEntity) {
+        val bytes = listOf(unit.title, unit.recallPrompt, unit.keyPoints, unit.notes, unit.source)
+            .sumOf { com.example.data.BackupInput.utf8Size(it.orEmpty()) }
+        if (bytes > com.example.data.BackupInput.MAX_RECORD_TEXT_BYTES) throw TextTooLong()
     }
 
     suspend fun updateUnit(unit: StudyUnitEntity) {
@@ -80,7 +100,7 @@ class MedReviewRepository(
     /**
      * Run [block] as ONE database transaction. For read-modify-write edits that must not interleave
      * with another writer — a review committing, a notification's "Not today" — between the read and
-     * the write. Nested transactions (e.g. [updateUnitReplayingHistory] inside it) join this one.
+     * the write. Nested transactions (e.g. [updateUnitMovingStudyDate] inside it) join this one.
      */
     suspend fun <R> inTransaction(block: suspend () -> R): R = database.withTransaction(block)
 
@@ -92,28 +112,74 @@ class MedReviewRepository(
     }
 
     /**
-     * Update a unit AND replay its review history from the (possibly moved) study date, atomically.
-     * Used when editing a topic changes its studiedAt: the study date is the replay origin, so the
-     * whole schedule must be recomputed from it — this is what makes the edit screen's "recalculates
-     * this topic's review history" caption true. If the replay aborts (corrupt log), the studiedAt
-     * change rolls back with it, so history and schedule never disagree.
+     * Save [unit], whose study date was changed on the Edit screen, with everything that follows from that date.
+     *
+     * An UNRATED topic is due on its study date, so its dates move with it; a date the learner picked stays, and the
+     * model's own date moves under it (it used to stay on the old day: an outside audit, 2026-12-27).
+     *
+     * A RATED topic's schedule counts from its ratings, not from this date (POLICY YADORA-2): only the date itself and
+     * the first log's own day count change. Until 2026-12-27 the whole history was replayed here, which changed what
+     * the date has nothing to do with: a next-review date the learner had picked was dropped, a topic switched to
+     * Important went back to its longer interval, and a merged topic's averaged state became a replay of the combined
+     * history (the same audit reproduced all three). The study cannot come after the first rating, which is a rating of
+     * that study, so a later date is held at it.
+     *
+     * Only a history whose first review is not a first study (written before those were told apart) counts from the study
+     * date, and it is still replayed. If that aborts (a corrupt log), the new date rolls back with it.
      */
-    suspend fun updateUnitReplayingHistory(unit: StudyUnitEntity) {
+    suspend fun updateUnitMovingStudyDate(unit: StudyUnitEntity) {
         database.withTransaction {
-            studyUnitDao.updateUnit(unit)
             // One-shot read inside the transaction (a Flow's query runs outside it).
-            if (reviewLogDao.getLogsForUnitOnce(unit.id).isNotEmpty()) {
-                // logId = -1 matches no log → pure replay, no rating substituted (args unused).
-                editReviewRating(unit.id, -1L, MemoryRating.Good, UnderstandingRating.Clear)
-            } else if (unit.deferredUntil == null) {
-                // NEVER RATED: there is no history to replay, but the product rule is "a topic is due on
-                // its study date", so moving that date must move the due date with it. Without this, a
-                // topic back-dated after creation kept its original due date and could sit due BEFORE
-                // the day the user says they studied it. A user deferral is left alone — they picked
-                // that date deliberately.
-                studyUnitDao.updateUnit(unit.copy(nextReviewAt = unit.studiedAt, modelDueAt = unit.studiedAt))
+            val first = reviewLogDao.getLogsForUnitOnce(unit.id).minWithOrNull(REVIEW_HISTORY_ORDER)
+            when {
+                first == null -> studyUnitDao.updateUnit(
+                    if (unit.deferredUntil == null) unit.copy(nextReviewAt = unit.studiedAt, modelDueAt = unit.studiedAt)
+                    else unit.copy(modelDueAt = unit.studiedAt)
+                )
+                first.logType == "FIRST_STUDY" -> {
+                    val studiedAt = minOf(unit.studiedAt, first.reviewedAt)
+                    studyUnitDao.updateUnit(unit.copy(studiedAt = studiedAt))
+                    val model = MedScheduler.MemoryModel.of(first.schedulerVersion)
+                    reviewLogDao.insertLog(first.copy(elapsedDays = MedScheduler.modelElapsedDays(studiedAt, first.reviewedAt, model)))
+                }
+                else -> {
+                    studyUnitDao.updateUnit(unit)
+                    replayHistory(unit.id)
+                }
             }
         }
+    }
+
+    /**
+     * [deferral], the date the learner picked, when it still does what they wanted after a replay moved the schedule from
+     * [before] to [after]: a date they brought forward that is still the earlier one, or a postponement that is still
+     * running. Null when the new schedule has overtaken it.
+     */
+    private fun keptDeferral(deferral: Long?, before: Long?, after: Long): Long? = when {
+        deferral == null -> null
+        before != null && deferral < before -> deferral.takeIf { it < after }
+        else -> deferral.takeIf { it > after }
+    }
+
+    /** Recomputes a topic's schedule from its own history as it stands, correcting nothing. */
+    suspend fun replayHistory(unitId: Long) =
+        // logId = -1 matches no log: a pure replay, no rating substituted (the ratings here are unused).
+        editReviewRating(unitId, -1L, MemoryRating.Good, UnderstandingRating.Clear)
+
+    /**
+     * [row], a rated topic marked Important, with its interval under the tighter target if that brings it back sooner
+     * ([com.example.ui.add.TopicEdit.applyImportantInterval]). Through the topic's OWN model and weight set: a stored
+     * stability only means something together with the model that produced it. The caller refreshes the model first.
+     */
+    fun tightenedForImportant(row: StudyUnitEntity): StudyUnitEntity {
+        if (row.lastReviewedAt == null) return row
+        val tighter = MedScheduler.scheduledIntervalDays(
+            row.stability,
+            MedScheduler.effectiveRetention(true),
+            MedScheduler.MemoryModel.of(row.memoryModel),
+            row.parameterSetId,
+        ).coerceIn(MedScheduler.MIN_INTERVAL_DAYS, MedScheduler.MAX_INTERVAL_DAYS)
+        return com.example.ui.add.TopicEdit.applyImportantInterval(row, tighter)
     }
 
     /**
@@ -505,9 +571,11 @@ class MedReviewRepository(
     /**
      * Stop using a personal model: the active set is retired, the published defaults schedule new
      * reviews, and every topic crosses back by projection at its next review, like any model change.
+     * Nothing happens when they schedule already.
      */
     suspend fun useDefaultMemoryModel(now: Long = System.currentTimeMillis()) {
         database.withTransaction {
+            if (database.memoryParameterSetDao().getActive() == null) return@withTransaction
             database.memoryParameterSetDao().retireActive(now)
             database.eventLogDao().insert(com.example.data.local.entity.EventLogEntity(type = "PERSONAL_MODEL_OFF"))
             refreshMemoryModel(recalibrate = true)
@@ -519,6 +587,12 @@ class MedReviewRepository(
         const val REFIT_EVIDENCE_GROWTH = 1.2
         /** ...or for this long, whichever comes first. */
         const val REFIT_MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
+
+        /** The longest subject name kept, in characters: every topic card and every backup carries it. */
+        const val MAX_SUBJECT_NAME = 100
+
+        /** The most ids one SQL statement is given: SQLite takes 999 variables before Android 12, and fails past that. */
+        private const val MAX_SQL_IDS = 900
     }
 
     suspend fun archiveUnit(id: Long) {
@@ -659,8 +733,11 @@ class MedReviewRepository(
                 deferredUntil = keptDeferral,
                 updatedAt = System.currentTimeMillis(),
             )
+            // The survivor can gain a scope and key points here on top of its own notes. Refused before anything moves
+            // (an outside audit, 2026-12-27: two topics that fit made one no backup could bring back).
+            if (merged.recallPrompt != survivorRow.recallPrompt || merged.keyPoints != survivorRow.keyPoints) requireStorable(merged)
 
-            reviewLogDao.reassignLogs(absorbIds, keepId)
+            absorbIds.chunked(MAX_SQL_IDS).forEach { reviewLogDao.reassignLogs(it, keepId) }
             studyUnitDao.updateUnit(merged)
 
             val stamp = System.currentTimeMillis()
@@ -746,8 +823,10 @@ class MedReviewRepository(
         database.withTransaction {
             val ids = studyUnitDao.getPurgeCandidateIds(cutoff)
             if (ids.isEmpty()) return@withTransaction
-            reviewLogDao.deleteLogsForUnits(ids)
-            studyUnitDao.hardDeleteUnits(ids)
+            for (some in ids.chunked(MAX_SQL_IDS)) {
+                reviewLogDao.deleteLogsForUnits(some)
+                studyUnitDao.hardDeleteUnits(some)
+            }
         }
     }
 
@@ -811,7 +890,7 @@ class MedReviewRepository(
         // moved them to (corrections are rare).
         val affected = com.example.data.RecomputedPredictions.affectedUnits(corrections)
         val recomputed = if (affected.isEmpty()) emptySet() else com.example.data.RecomputedPredictions.ids(
-            affected.flatMap { reviewLogDao.getLogsForUnitOnce(it) },
+            affected.chunked(MAX_SQL_IDS).flatMap { reviewLogDao.getLogsForUnitsOnce(it) },
             corrections,
         )
         val window = com.example.domain.srs.RecallCalibration.WINDOW
@@ -945,6 +1024,8 @@ class MedReviewRepository(
         val repairPending: Boolean,
         /** Exact history at commit, so a stale screen cannot undo across a correction, merge or restore. */
         val undoHistoryFingerprint: String,
+        /** The library it was saved in (MedScheduler.MemoryModelSnapshot): a restore of the same data is another one. */
+        internal val library: Any,
     )
 
     /**
@@ -981,16 +1062,25 @@ class MedReviewRepository(
         studyMinutes: Int = com.example.domain.model.StudyMinutes.NOT_GIVEN,
         loggedAt: Long = now,
         preview: MedScheduler.MemoryModelSnapshot? = null,
+        /** The topic as the screen showed it, when a screen asks. */
+        previewed: StudyUnitEntity? = null,
     ): RatedReview? = database.withTransaction {
         val current = MedScheduler.snapshot()
         if (preview != null && (preview.library !== current.library || !preview.active.sameAs(current.active))) {
-            throw StaleModelPreview()
+            throw StaleModelPreview(reviewedMeanwhile = false)
+        }
+        // Rated somewhere else since it was shown (another screen left open on the same topic): this answer was given for
+        // the review before that one. Saved anyway, one first rating became a first rating and a review of it seconds
+        // later (an outside audit, 2026-12-27). The screen shows the topic as it is now and asks again.
+        if (previewed != null && studyUnitDao.getUnitById(unitId)?.let { it.lastReviewedAt != previewed.lastReviewedAt } == true) {
+            throw StaleModelPreview(reviewedMeanwhile = true)
         }
         rateUnitLocked(unitId, now, memoryRating, understandingRating, understandingAsked, methods, questionsCorrect, questionsTotal,
             sessionKind, reviewDurationMs, studyMinutes, loggedAt, preview ?: current)
     }
 
-    class StaleModelPreview : IllegalStateException("The scheduling model changed. Refresh the preview.")
+    /** What the buttons showed no longer holds: the weights or the library changed, or the topic was [reviewedMeanwhile]. */
+    class StaleModelPreview(val reviewedMeanwhile: Boolean) : IllegalStateException("The preview is out of date. Refresh it.")
 
     private suspend fun rateUnitLocked(
         unitId: Long,
@@ -1137,6 +1227,7 @@ class MedReviewRepository(
             memoryIntervalDays = nextInterval, effectiveDueAt = effectiveDueAt,
             repairPending = repairDays != null,
             undoHistoryFingerprint = reviewHistoryFingerprint(unitId),
+            library = MedScheduler.snapshot().library,
         )
     }
 
@@ -1173,6 +1264,9 @@ class MedReviewRepository(
      */
     suspend fun undoReview(review: RatedReview): Boolean = database.withTransaction {
             val previousUnit = review.before
+            // A restore or a wipe since then: whatever has this id now is not the review this screen saved, even when the
+            // restored file holds the very same rows (an outside audit, 2026-12-27).
+            if (review.library !== MedScheduler.snapshot().library) return@withTransaction false
             val current = studyUnitDao.getUnitById(previousUnit.id) ?: return@withTransaction false
             // Check inside the write transaction. ids survive a restore, and wall-clock timestamps can go
             // backwards, so neither alone proves that this is still the review the screen committed.
@@ -1236,8 +1330,10 @@ class MedReviewRepository(
      * unit's current memory state + next due date are recomputed consistently. No schema change needed —
      * the logs already store every rating and timestamp.
      *
-     * Pass [logId] = -1 for a PURE replay (no rating substituted): used after the topic's study date
-     * changes, so the schedule is recomputed from the new origin instead of silently diverging from it.
+     * Pass [logId] = -1 for a PURE replay (no rating substituted): [replayHistory].
+     *
+     * What the learner chose since the last review survives the replay: a next-review date they picked
+     * ([keptDeferral]) and an Important switch ([tightenedForImportant]).
      *
      * Saving a rating UNCHANGED does nothing. It used to replay the whole history, which is not always the
      * identity: a merged topic's weighted average became a chronological replay, a topic that had crossed to
@@ -1567,7 +1663,9 @@ class MedReviewRepository(
 
         // Re-anchor the next due date to the last (corrected) review time + recomputed interval, then write
         // the corrected logs + unit ATOMICALLY so a crash mid-replay can't desync history and schedule.
-        val finalUnit = unit.copy(
+        val memoryDue = lastReviewedAt + (lastInterval * 86400000).toLong()
+        val repairDue = lastRemediationDays?.let { lastReviewedAt + (it * 86400000).toLong() }
+        val replayed = unit.copy(
             studiedAt = studiedAt,
             stability = lastStability,
             difficulty = lastDifficulty,
@@ -1582,16 +1680,25 @@ class MedReviewRepository(
             // Two clocks (DB v6): the replay recomputes BOTH, and the topic surfaces on whichever
             // is earlier. Under FSRS-5 remediation is always null, so this collapses to the memory
             // date and legacy replay is unchanged.
-            nextReviewAt = listOfNotNull(
-                lastReviewedAt + (lastInterval * 86400000).toLong(),
-                lastRemediationDays?.let { lastReviewedAt + (it * 86400000).toLong() },
-            ).min(),
-            // A replay recomputes the MODEL's truth, and any prior user deferral is superseded by it.
-            modelDueAt = lastReviewedAt + (lastInterval * 86400000).toLong(),
-            understandingDueAt = lastRemediationDays?.let { lastReviewedAt + (it * 86400000).toLong() },
+            nextReviewAt = listOfNotNull(memoryDue, repairDue).min(),
+            modelDueAt = memoryDue,
+            understandingDueAt = repairDue,
             deferredUntil = null,
             updatedAt = System.currentTimeMillis(),
         )
+        // The replay gives each review the importance it had. A topic switched to Important since its last review was
+        // tightened when it was switched, and correcting an old answer gave it the longer interval back while it still
+        // said Important (an outside audit, 2026-12-27).
+        val lastGraded = updatedLogs.lastOrNull { it.logType != "FIRST_STUDY" || it.id == updatedLogs.first().id }
+        val scheduled = if (unit.highYield && lastGraded?.wasImportantAtReview == 0) tightenedForImportant(replayed) else replayed
+        // The date the learner picked themself is not the replay's to take: correcting the understanding of an old review
+        // moved a topic they had put off by 100 days (the same audit).
+        val kept = keptDeferral(
+            unit.deferredUntil,
+            before = listOfNotNull(unit.modelDueAt.takeIf { it > 0L }, unit.understandingDueAt).minOrNull(),
+            after = scheduled.nextReviewAt,
+        )
+        val finalUnit = if (kept == null) scheduled else scheduled.copy(nextReviewAt = kept, deferredUntil = kept)
         database.withTransaction {
             updatedLogs.forEach { reviewLogDao.insertLog(it) }
             studyUnitDao.updateUnit(finalUnit)

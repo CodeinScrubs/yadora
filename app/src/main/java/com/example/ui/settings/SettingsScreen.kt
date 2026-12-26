@@ -64,6 +64,7 @@ private fun AutoBackupCard(language: String, useJalali: Boolean, refresh: Int) {
     val folder = remember(tick, refresh) { if (on) com.example.data.AutoBackup.folderName(context) else null }
     val lastOkAt = remember(tick, refresh) { prefs.getLong(com.example.data.AutoBackup.PREF_LAST_OK_AT, 0L) }
     val lastErrorAt = remember(tick, refresh) { prefs.getLong(com.example.data.AutoBackup.PREF_LAST_ERROR_AT, 0L) }
+    val tooLargeHere = remember(tick, refresh) { prefs.getBoolean(com.example.data.AutoBackup.PREF_LAST_TOO_LARGE, false) }
     fun t(fa: String, de: String, en: String) = when (language) { "fa" -> fa; "de" -> de; else -> en }
 
     fun backUpNow() {
@@ -135,6 +136,17 @@ private fun AutoBackupCard(language: String, useJalali: Boolean, refresh: Int) {
                     else t("هنوز پشتیبانی ساخته نشده.", "Noch keine Sicherung.", "No backup yet."),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (lastOkAt > 0L && tooLargeHere) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        t(
+                            "این پشتیبان کامل است، اما شاید حافظهٔ این گوشی برای بازیابی‌اش کافی نباشد.",
+                            "Diese Sicherung ist vollständig, aber dieses Telefon hat vielleicht zu wenig Speicher, um sie wiederherzustellen.",
+                            "That backup is complete, but this phone may not have enough memory to restore it.",
+                        ),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 // Only a real failed run warns: some storage providers cannot report a folder's name even
                 // when writing into it works.
                 if (lastErrorAt > lastOkAt) {
@@ -161,6 +173,90 @@ private fun AutoBackupCard(language: String, useJalali: Boolean, refresh: Int) {
                     Text(t("خاموش کردن پشتیبان‌گیری خودکار", "Automatische Sicherung ausschalten", "Turn off automatic backup"))
                 }
             }
+        }
+    }
+}
+
+/**
+ * Runs one restore ([restore]: a picked file, or the library from before the last restore) behind the progress dialog and
+ * says how it ended.
+ */
+private fun runRestore(appContext: android.content.Context, language: String, restore: suspend () -> Int) {
+    DataOperations.run(when (language) { "fa" -> "در حال بازیابی… یادورا را باز نگه دار."; "de" -> "Wiederherstellung läuft … lass Yadora geöffnet."; else -> "Restoring… keep Yadora open." }) {
+        // Streamed from the file, validated in full before anything is replaced, and not
+        // cancellable half-way: a restore either completes or never touches the data. The
+        // reminder re-arm and the widget refresh belong to the restore, so they run inside the
+        // same block: leaving Settings mid-restore cancels this scope, and a cancelled
+        // withContext throws on return, which used to skip them and leave the reminders armed
+        // for the old data and the widget showing it.
+        val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+            val restored = runCatching { restore() }
+            if (restored.isSuccess) {
+                runCatching { com.example.notifications.NotificationScheduler.scheduleDailyReminder(appContext) }
+                runCatching { com.example.notifications.TodayRefresh.afterChange(appContext, topicsToo = false) }
+            }
+            restored
+        }
+        val count = result.getOrNull()
+        if (count != null) {
+            android.widget.Toast.makeText(
+                appContext,
+                when (language) {
+                    "fa" -> "بازیابی شد: ${com.example.ui.i18n.PersianDate.faDigits(count)} مبحث"
+                    "de" -> if (count == 1) "1 Thema wiederhergestellt" else "$count Themen wiederhergestellt"
+                    else -> if (count == 1) "Restored 1 topic" else "Restored $count topics"
+                },
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+            // The file can carry another language, theme and settings. They are in the preferences now, but
+            // the screens read them when they open, so the app kept its old look until it was restarted
+            // (an outside emulator audit, 2026-09-30). Rebuilding the activity on screen applies them at once.
+            DataOperations.requestRebuild()
+        } else {
+            // A file that could not be OPENED (a revoked permission, a provider that is gone) is not the same
+            // failure as a file that is not a valid backup. Only the open is classed as unreadable: the reader
+            // reports a corrupt or truncated file as an IOException too, and that one is "invalid backup".
+            // A newer file and a restore that could not be carried out are not damaged files either (a
+            // production review, 2026-10-10): they said "invalid backup" too.
+            val failure = result.exceptionOrNull()
+            android.util.Log.w("Yadora", "restore failed", failure)
+            android.widget.Toast.makeText(
+                appContext,
+                when (failure) {
+                    is com.example.data.BackupInput.Limit -> when (language) {
+                        "fa" -> "این فایل برای حافظهٔ این گوشی بیش از حد بزرگ است. داده‌هایت تغییری نکرد."
+                        "de" -> "Diese Datei ist zu groß für den Speicher dieses Telefons. Deine Daten bleiben unverändert."
+                        else -> "This file is too large for this phone's memory. Your data is unchanged."
+                    }
+                    is com.example.data.BackupManager.UnreadableFile -> when (language) {
+                        "fa" -> "فایل باز نشد — دوباره انتخابش کن یا اول آن را در حافظهٔ گوشی ذخیره کن."
+                        "de" -> "Die Datei ließ sich nicht öffnen — wähle sie erneut oder speichere sie zuerst auf dem Telefon."
+                        else -> "Couldn't open that file — pick it again, or save it to the phone first."
+                    }
+                    is com.example.data.BackupManager.NewerVersion -> when (language) {
+                        "fa" -> "این پشتیبان با نسخهٔ جدیدتری از یادورا ساخته شده — اول برنامه را به‌روز کن، بعد بازیابی کن."
+                        "de" -> "Diese Sicherung stammt aus einer neueren Yadora-Version — aktualisiere zuerst die App."
+                        else -> "This backup was made by a newer version of Yadora — update the app first."
+                    }
+                    is com.example.data.BackupManager.NoTopics -> when (language) {
+                        "fa" -> "این فایل هیچ مبحثی ندارد، پس چیزی تغییر نکرد. برای خالی کردن یادورا «حذف کامل داده‌ها» را بزن."
+                        "de" -> "Diese Datei enthält keine Themen, daher wurde nichts geändert. Zum Leeren der App gibt es „Alle Daten löschen“."
+                        else -> "This file has no topics, so nothing was changed. To empty the app, use Delete all data."
+                    }
+                    is com.example.data.BackupManager.ChangedMeanwhile -> when (language) {
+                        "fa" -> "هنگام خواندن فایل چیزی در یادورا ذخیره شد، پس برای از دست نرفتنش بازیابی انجام نشد. دوباره امتحان کن."
+                        "de" -> "Während die Datei gelesen wurde, hat Yadora etwas gespeichert. Damit es nicht verloren geht, wurde nichts wiederhergestellt. Versuche es noch einmal."
+                        else -> "Something was saved in Yadora while the file was being read. To keep it, nothing was restored. Please try again."
+                    }
+                    is com.example.data.BackupManager.NotRestored -> when (language) {
+                        "fa" -> "بازیابی انجام نشد و چیزی تغییر نکرد. اگر حافظهٔ گوشی پر است، کمی جا باز کن و دوباره امتحان کن."
+                        "de" -> "Wiederherstellung fehlgeschlagen, nichts wurde geändert. Ist der Speicher voll, schaffe Platz und versuche es erneut."
+                        else -> "Restore failed, and nothing was changed. If the phone's storage is full, free some space and try again."
+                    }
+                    else -> if (language == "fa") "بازیابی ناموفق بود — فایل نامعتبر" else if (language == "de") "Wiederherstellung fehlgeschlagen — ungültige Sicherung" else "Restore failed — invalid backup"
+                },
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
         }
     }
 }
@@ -275,6 +371,9 @@ fun SettingsScreen(onBack: () -> Unit, onLanguageChange: (String) -> Unit = {}, 
     // Saveable: turning the phone used to drop the chosen file and close "Delete all data?" (2026-09-30 audit).
     var pendingImportUri by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
     var showDeleteAll by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    // The library a restore replaced (BackupManager.undoLastRestore); read again after each operation and on each return.
+    val beforeRestore = remember(busyMessage, permissionRefresh) { com.example.data.BackupManager.beforeLastRestore(appContext) }
+    var confirmUndoRestore by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val backupExportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -309,84 +408,40 @@ fun SettingsScreen(onBack: () -> Unit, onLanguageChange: (String) -> Unit = {}, 
         AlertDialog(
             onDismissRequest = { pendingImportUri = null },
             title = { Text(if (language == "fa") "بازیابی پشتیبان؟" else if (language == "de") "Sicherung wiederherstellen?" else "Restore backup?") },
-            text = { Text(if (language == "fa") "همهٔ داده‌های فعلی با محتوای این فایل جایگزین می‌شود. این کار قابل بازگشت نیست." else if (language == "de") "Das ersetzt ALLE aktuellen Daten durch den Inhalt dieser Datei. Das lässt sich nicht rückgängig machen." else "This replaces ALL your current data with the contents of this file. This can't be undone.") },
+            text = { Text(if (language == "fa") "همهٔ داده‌های فعلی با محتوای این فایل جایگزین می‌شود. یادورا از کتابخانهٔ فعلی یک نسخه نگه می‌دارد؛ اگر فایل اشتباهی بود، از همین بخش می‌توانی برش گردانی." else if (language == "de") "Das ersetzt ALLE aktuellen Daten durch den Inhalt dieser Datei. Yadora behält eine Kopie der jetzigen Bibliothek; war es die falsche Datei, holst du sie hier zurück." else "This replaces ALL your current data with the contents of this file. Yadora keeps a copy of the library you have now, so if it was the wrong file you can bring it back from this section.") },
             confirmButton = {
                 TextButton(onClick = {
                     val uri = pendingImportUri ?: return@TextButton
                     pendingImportUri = null
-                    DataOperations.run(when (language) { "fa" -> "در حال بازیابی… یادورا را باز نگه دار."; "de" -> "Wiederherstellung läuft … lass Yadora geöffnet."; else -> "Restoring… keep Yadora open." }) {
-                        // Streamed from the file, validated in full before anything is replaced, and not
-                        // cancellable half-way: a restore either completes or never touches the data. The
-                        // reminder re-arm and the widget refresh belong to the restore, so they run inside the
-                        // same block: leaving Settings mid-restore cancels this scope, and a cancelled
-                        // withContext throws on return, which used to skip them and leave the reminders armed
-                        // for the old data and the widget showing it.
-                        val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
-                            val restored = runCatching {
-                                com.example.data.BackupManager.openPicked(appContext, uri)
-                                    .use { com.example.data.BackupManager.restoreFromStream(appContext, it) }
-                            }
-                            if (restored.isSuccess) {
-                                runCatching { com.example.notifications.NotificationScheduler.scheduleDailyReminder(appContext) }
-                                runCatching { com.example.notifications.TodayRefresh.afterChange(appContext, topicsToo = false) }
-                            }
-                            restored
-                        }
-                        val count = result.getOrNull()
-                        if (count != null) {
-                            android.widget.Toast.makeText(
-                                appContext,
-                                when (language) {
-                                    "fa" -> "بازیابی شد: ${com.example.ui.i18n.PersianDate.faDigits(count)} مبحث"
-                                    "de" -> if (count == 1) "1 Thema wiederhergestellt" else "$count Themen wiederhergestellt"
-                                    else -> if (count == 1) "Restored 1 topic" else "Restored $count topics"
-                                },
-                                android.widget.Toast.LENGTH_LONG,
-                            ).show()
-                            // The file can carry another language, theme and settings. They are in the preferences now, but
-                            // the screens read them when they open, so the app kept its old look until it was restarted
-                            // (an outside emulator audit, 2026-09-30). Rebuilding the activity on screen applies them at once.
-                            DataOperations.requestRebuild()
-                        } else {
-                            // A file that could not be OPENED (a revoked permission, a provider that is gone) is not the same
-                            // failure as a file that is not a valid backup. Only the open is classed as unreadable: the reader
-                            // reports a corrupt or truncated file as an IOException too, and that one is "invalid backup".
-                            // A newer file and a restore that could not be carried out are not damaged files either (a
-                            // production review, 2026-10-10): they said "invalid backup" too.
-                            val failure = result.exceptionOrNull()
-                            android.util.Log.w("Yadora", "restore failed", failure)
-                            android.widget.Toast.makeText(
-                                appContext,
-                                when (failure) {
-                                    is com.example.data.BackupInput.Limit -> when (language) {
-                                        "fa" -> "این فایل برای حافظهٔ این گوشی بیش از حد بزرگ است. داده‌هایت تغییری نکرد."
-                                        "de" -> "Diese Datei ist zu groß für den Speicher dieses Telefons. Deine Daten bleiben unverändert."
-                                        else -> "This file is too large for this phone's memory. Your data is unchanged."
-                                    }
-                                    is com.example.data.BackupManager.UnreadableFile -> when (language) {
-                                        "fa" -> "فایل باز نشد — دوباره انتخابش کن یا اول آن را در حافظهٔ گوشی ذخیره کن."
-                                        "de" -> "Die Datei ließ sich nicht öffnen — wähle sie erneut oder speichere sie zuerst auf dem Telefon."
-                                        else -> "Couldn't open that file — pick it again, or save it to the phone first."
-                                    }
-                                    is com.example.data.BackupManager.NewerVersion -> when (language) {
-                                        "fa" -> "این پشتیبان با نسخهٔ جدیدتری از یادورا ساخته شده — اول برنامه را به‌روز کن، بعد بازیابی کن."
-                                        "de" -> "Diese Sicherung stammt aus einer neueren Yadora-Version — aktualisiere zuerst die App."
-                                        else -> "This backup was made by a newer version of Yadora — update the app first."
-                                    }
-                                    is com.example.data.BackupManager.NotRestored -> when (language) {
-                                        "fa" -> "بازیابی انجام نشد و چیزی تغییر نکرد. اگر حافظهٔ گوشی پر است، کمی جا باز کن و دوباره امتحان کن."
-                                        "de" -> "Wiederherstellung fehlgeschlagen, nichts wurde geändert. Ist der Speicher voll, schaffe Platz und versuche es erneut."
-                                        else -> "Restore failed, and nothing was changed. If the phone's storage is full, free some space and try again."
-                                    }
-                                    else -> if (language == "fa") "بازیابی ناموفق بود — فایل نامعتبر" else if (language == "de") "Wiederherstellung fehlgeschlagen — ungültige Sicherung" else "Restore failed — invalid backup"
-                                },
-                                android.widget.Toast.LENGTH_LONG,
-                            ).show()
-                        }
+                    runRestore(appContext, language) {
+                        com.example.data.BackupManager.openPicked(appContext, uri)
+                            .use { com.example.data.BackupManager.restoreFromStream(appContext, it) }
                     }
                 }) { Text(if (language == "fa") "بازیابی" else if (language == "de") "Wiederherstellen" else "Restore") }
             },
             dismissButton = { TextButton(onClick = { pendingImportUri = null }) { Text(strings.cancel) } }
+        )
+    }
+
+    if (confirmUndoRestore && beforeRestore != null) {
+        AlertDialog(
+            onDismissRequest = { confirmUndoRestore = false },
+            title = { Text(when (language) { "fa" -> "برگرداندن کتابخانهٔ قبلی؟"; "de" -> "Vorherige Bibliothek zurückholen?"; else -> "Bring back the previous library?" }) },
+            text = {
+                val whenItRan = com.example.ui.i18n.AppDate.dateTime(useJalali, beforeRestore.at, language == "fa")
+                Text(when (language) {
+                    "fa" -> "کتابخانه و تنظیماتی که پیش از بازیابیِ $whenItRan داشتی جای داده‌های فعلی را می‌گیرد. هر چه بعد از آن بازیابی ثبت کرده‌ای کنار می‌رود، اما از آن هم یک نسخه نگه داشته می‌شود."
+                    "de" -> "Die Bibliothek und die Einstellungen von vor der Wiederherstellung am $whenItRan ersetzen die jetzigen Daten. Was du seitdem eingetragen hast, wird ersetzt, aber auch davon bleibt eine Kopie."
+                    else -> "The library and settings you had before the restore on $whenItRan replace what is here now. Anything recorded since that restore is replaced too, and a copy of it is kept."
+                })
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmUndoRestore = false
+                    runRestore(appContext, language) { com.example.data.BackupManager.undoLastRestore(appContext) }
+                }) { Text(when (language) { "fa" -> "برگردان"; "de" -> "Zurückholen"; else -> "Bring back" }) }
+            },
+            dismissButton = { TextButton(onClick = { confirmUndoRestore = false }) { Text(strings.cancel) } },
         )
     }
 
@@ -1017,9 +1072,7 @@ fun SettingsScreen(onBack: () -> Unit, onLanguageChange: (String) -> Unit = {}, 
                 SwitchRow(checked = personalModel, onCheckedChange = { on ->
                     personalModel = on
                     sharedPrefs.edit { putBoolean(com.example.data.PersonalModelWorker.PREF_ENABLED, on) }
-                    if (!on) exportScope.launch {
-                        runCatching { (context.applicationContext as com.example.MedReviewApplication).repository.useDefaultMemoryModel() }
-                    } else {
+                    if (!on) com.example.data.PersonalModelWorker.stopUsing(context) else {
                         // Back on: try a fit now. The daily refit waits for 20% more evidence or 30
                         // days after the last attempt — which was the set just retired — so without
                         // this a learner who toggled it off and on waited up to a month for nothing.
@@ -1033,9 +1086,9 @@ fun SettingsScreen(onBack: () -> Unit, onLanguageChange: (String) -> Unit = {}, 
                         )
                         Text(
                             when (language) {
-                                "fa" -> "وقتی مرورهای کافی جمع شود، FSRS-6 بر مرورهای خودت برازش می‌شود و فقط اگر مرورهای بعدی‌ات را بهتر پیش‌بینی کند و فاصله‌هایت را طولانی‌تر نکند به کار می‌رود."
-                                "de" -> "Sobald genug Wiederholungen vorliegen, wird FSRS-6 an deine eigenen angepasst und nur verwendet, wenn es deine späteren Wiederholungen besser vorhersagt und deine Abstände nicht verlängert."
-                                else -> "Once enough reviews exist, FSRS-6 is fitted to your own and used only if it predicts your later reviews better and does not lengthen your intervals."
+                                "fa" -> "وقتی مرورهای کافی جمع شود، FSRS-6 بر مرورهای خودت برازش می‌شود و فقط اگر مرورهای بعدی‌ات را بهتر پیش‌بینی کند و فاصله‌هایت را به‌طور میانگین طولانی‌تر نکند به کار می‌رود."
+                                "de" -> "Sobald genug Wiederholungen vorliegen, wird FSRS-6 an deine eigenen angepasst und nur verwendet, wenn es deine späteren Wiederholungen besser vorhersagt und deine Abstände im Durchschnitt nicht verlängert."
+                                else -> "Once enough reviews exist, FSRS-6 is fitted to your own and used only if it predicts your later reviews better and does not lengthen your intervals on average."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1317,6 +1370,17 @@ fun SettingsScreen(onBack: () -> Unit, onLanguageChange: (String) -> Unit = {}, 
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(onClick = { backupImportLauncher.launch(BACKUP_PICKER_TYPES) }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (language == "fa") "بازیابی از فایل پشتیبان" else if (language == "de") "Sicherung importieren" else "Import backup")
+                }
+                if (beforeRestore != null) {
+                    TextButton(onClick = { confirmUndoRestore = true }, enabled = busyMessage == null, modifier = Modifier.fillMaxWidth()) {
+                        val n = if (language == "fa") com.example.ui.i18n.PersianDate.faDigits(beforeRestore.topics) else "${beforeRestore.topics}"
+                        val held = beforeRestore.topics > 0
+                        Text(when (language) {
+                            "fa" -> if (held) "برگرداندن کتابخانهٔ پیش از آخرین بازیابی ($n مبحث)" else "برگرداندن کتابخانهٔ پیش از آخرین بازیابی"
+                            "de" -> if (held) "Bibliothek von vor der letzten Wiederherstellung zurückholen ($n)" else "Bibliothek von vor der letzten Wiederherstellung zurückholen"
+                            else -> if (held) "Bring back the library from before the last restore ($n)" else "Bring back the library from before the last restore"
+                        }, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    }
                 }
                 Spacer(modifier = Modifier.height(20.dp))
                 Text(

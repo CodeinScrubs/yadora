@@ -234,8 +234,9 @@ the run, so regenerate it the day you use it (`--tests "com.example.data.DeviceS
 - `namespace = "com.example"` — deliberately kept; internal names
   (`medreview_db`, `medreview_settings`, channel ids) are intentionally NOT
   renamed. Cosmetic churn only; skip it.
-- Version: `versionName` is the public string (currently "1.1.1"); bump
-  `versionCode` by 1 for every store upload (currently 5; 4 is the 1.1 on Cafe Bazaar and on the owner's phone).
+- Version: `versionName` is the public string (currently "1.1.2"); bump
+  `versionCode` by 1 for every store upload (currently 6; 4 is the 1.1 on Cafe Bazaar and on the owner's phone, 5 the 1.1.1
+  of 2026-12-22, which nobody is known to have signed).
 
 ## Architecture
 
@@ -314,7 +315,9 @@ These were decided deliberately. Re-suggesting them wastes a session:
   them sideways and opened on the OLDEST ten days, so the four most recent (today included) were hidden unless the
   learner swiped the chart. Scrolling and zoom are off, x is labelled by day of month (the learner's calendar and
   digits, every other day), retention is a straight line on a fixed 0–100% axis, review counts are bars on a whole-number
-  step. After any Vico or Compose change, look at both charts on a phone.
+  step. The retention chart draws ONLY days that had recall reviews (`retentionEntries`, 2026-12-27); it used to repeat the
+  last rate on later days without a review, each with a dot. After any Vico or Compose change, look at both charts on a
+  phone.
 - **Colours follow the APP's theme, not the phone's** (`isAppInDarkTheme`, 2026-10-02). Settings → Theme & colors can
   choose Light or Dark against the phone's own mode. The rating, overdue and strength-bar palettes asked
   `isSystemInDarkTheme()`, so Light chosen on a phone in dark mode drew dark-palette buttons, a pale "OVERDUE" label and
@@ -693,8 +696,10 @@ These were decided deliberately. Re-suggesting them wastes a session:
   "Not today" or a rating correction writes the same row; saving the loaded copy silently undid them
   (the review's log stayed, the row went back). Save re-reads the row in a transaction, applies the
   fields the form owns, and changes a date only when the form's date differs from the one it was
-  LOADED with. A changed study date always recomputes the schedule — unrated topics too, which used
-  to stay due on the old day. Editing a topic that no longer exists fails instead of inserting a
+  LOADED with. A changed study date moves an UNRATED topic's schedule with it. A RATED topic's schedule counts from its
+  ratings (YADORA-2), so since 2026-12-27 only the date and the first log's own day count change
+  (`updateUnitMovingStudyDate`); before, the whole history was replayed for it, which dropped a picked next-review date, an
+  Important switch and a merged topic's average. The study date cannot pass the first rating. Editing a topic that no longer exists fails instead of inserting a
   copy. `TopicEditTest` pins the rules.
 - **Slider-backed settings are read ROUNDED** (`MedScheduler.safeDailyLimit(Float)`, the Settings
   sliders). Compose's slider interpolates in Float: the 70 and 130 daily-limit stops were stored as
@@ -930,7 +935,7 @@ These were decided deliberately. Re-suggesting them wastes a session:
   a year later) across learner types, inflated ratings, missed days, cramming and retention targets.
   Use it, extended if needed, rather than reasoning from one worked example when a policy number is
   on the table. Results as of 2026-09-29 (re-run with the new queue order) are in `docs/RESEARCH.md`
-  §2: Yadora ahead by 5.0–8.4 points in every realistic scenario (8/8 seeds), about half the forgetting
+  §2 (re-run 2026-12-27): Yadora ahead by 4.7–8.7 points in every realistic scenario (8/8 seeds), about half the forgetting
   of the other twin at equal time; the only loss is an announced-exam cram needing 100–200 topic reviews
   a day; and the equal-time advantage is largest at 0.85–0.90 (a tie within noise; 0.90 stays the
   default because it knows 2.5 points more for 1.3× the reviews).
@@ -938,7 +943,7 @@ These were decided deliberately. Re-suggesting them wastes a session:
   today, weakest predicted recall first (each topic read on its OWN model and weight set; one that cannot
   be predicted is left out), 20 per session, `ReviewSession(ahead = true)`. It exists because the twin
   simulation found one losing case: an announced exam where the other twin saves time for a final push.
-  With the same realistic push, Yadora spending it weakest-first wins again (96.5% vs 91.8%). It reads NO
+  With the same realistic push, Yadora spending it weakest-first wins again (96.5% vs 92.1%). It reads NO
   exam date and compresses no interval: every review it offers is an ordinary early review FSRS scores
   honestly, and the calibration evidence rules already drop early reviews. Unrated topics are left out
   (their first rating belongs on the study day), topics due today stay with today's plan, and topics the
@@ -1053,7 +1058,8 @@ These were decided deliberately. Re-suggesting them wastes a session:
   For a fast forgetter or a heavy load the extra reviews overflow the daily limit and the weakest tenth fell from
   ~90% to 85–87% (~81% with the queue order before 2026-09-29). The Settings exam copy said "raise the retention
   target months ahead" and now says this instead. Against a fixed-interval ladder at equal time the AVERAGE is
-  close (+0.2–1.4 points at 0.90; at 0.95 level only for a slow forgetter), but the ladder leaves its weakest tenth
+  close (+0.2–1.4 points at 0.90 over two years, −0.2 to −0.6 over one year against a ladder that serves the most overdue
+  step first, 2026-12-27; at 0.95 level only for a slow forgetter), but the ladder leaves its weakest tenth
   at 72–83% where Yadora keeps 90–92% (re-run 2026-09-29 with the new queue order). Against plain FSRS-6 at equal
   time Yadora is +0.3–0.5. Against
   random or oldest-first review it is +3 to +9 in every world (least for a slow forgetter). Do not claim a large
@@ -1844,7 +1850,7 @@ These were decided deliberately. Re-suggesting them wastes a session:
     boundaries, which a time-zone change moved); German "Tage"/"Std." on the buttons, a 24-hour reminder clock, decimal
     commas on the memory card; the Persian question mark, guillemets and curly quotes left out of note links; the
     memory card no longer says "nothing changed" after a refit retired the set; Progress counts merged topics out of
-    "N so far", carries the last retention in after a break, and ends the forecast on the calendar day; the first-run
+    "N so far", carries the last retention in after a break (until 2026-12-27: measured days only now), and ends the forecast on the calendar day; the first-run
     welcome is for an empty library, not an archived one; Today draws its lists once they are read; the backup copy says
     six months.
   - **The toolkit:** a phone whose reminders never came is judged from when its build was first seen (D11); calibration
@@ -1923,6 +1929,56 @@ These were decided deliberately. Re-suggesting them wastes a session:
     both reminders exact (`exactAllowReason=permission`), the reminder with its 16 topic notifications, the Maestro tour.
     LESSON: "Saved" on the screen is not proof. Pull the database (or export a backup) after each tap; that is what
     showed the review disappearing. Not checked: the Samsung (real data), One UI, Doze and battery over real days.
+- **An outside audit of 1.1.1, 2026-12-27** (another AI: 60 findings with 26 runnable witnesses, a ladder simulation and a
+  study proposal). Every finding was checked against the code and the witnesses re-run; about fifty were real. The fixes
+  have tests that fail on the old code, except the automatic backup's "too large to restore here" warning and the pickers'
+  limits. No scheduling rule, policy version or schema changed.
+  - **Backup and restore** (R01–R12; docs/INTEGRITY.md; `RestoreSafetyTest`). A file with no topics replaced a whole library; a
+    current (v10) file that had lost a field restored with a default (a topic without `reviewCount` came back unrated, without
+    `memoryModel` as FSRS-5): `BackupSchema` now demands every field the v10 writers have always written (the owner's 1.1
+    writes the same ones; checked commit by commit), older formats keep their defaults. A rating saved from a notification
+    while the file was being read was in neither the new library nor the safety copy: the replacing transaction compares the
+    library with the one copied (`LibraryState`) and refuses (`ChangedMeanwhile`). The safety copy could not be reached on a
+    release build: Settings → "Bring back the library from before the last restore". A topic saved exactly at the text limit, or a merge past it, made a backup
+    nothing could restore; so did a study date before 1970. Settings of the wrong kind go to the default. "Backed up" says
+    so when this phone could not restore the file. Subject names stop at 100 characters.
+  - **Schedule and history** (S02–S13, S15; `ScheduleAfterEditTest`). A button said "today" for a topic due the next
+    morning (`nearDayWord`). A first rating given on two open screens became a first rating and a review seconds later
+    (`rateUnit(previewed)`). A replay keeps the date the learner picked while it still does what they wanted
+    (`keptDeferral`) and the shorter interval of a later Important switch (`tightenedForImportant`). A corrected copy that was
+    restored after its merge no longer marks the survivor's predictions (saved order decides; Kotlin and Python). Undo
+    refuses across a restore of the same data. Switching the personal model off is finished by the application, or by the next
+    daily run. The never-lengthen text says "on average". Histories load in batches.
+  - **Screens and notifications** (U01–U14; `ScreenDataTest`, `LibraryActionsTest`, `TopicNotificationsTest`). Library and
+    Progress left open past midnight kept yesterday (`ui/dayTicks`). A long unsaved note could end the app when it went to
+    the background (`DraftTextSaver`: long texts in a private file, their name in the saved state). A Library action that
+    failed closed its dialog as if it had worked. The same title with another SCOPE is not a duplicate. More than 999 ids in
+    one statement failed before Android 12. Each shared export is a file of its own, kept for a day. The exported crash log
+    carries error types and code lines, no messages. A reminder whose channel is off is not "shown". An edited topic's
+    notification is written again. The hidden list goes with the library it named.
+  - **The toolkit** (D01–D15; export v18: events carry their id). D1 also asks whether the file is whole; one bad log sets one
+    participant's file aside, not the batch; D2, D4, D5, D8–D11 as amended in docs/PILOT.md before any pilot data;
+    `forecast_audit.py` recomputes each stored probability from its stored state and has `--require-complete` (CI).
+    `simulate.py` counts lateness at the review hour and reports both twins' busiest day; RESEARCH.md §2, §2.1 and §2.3 were re-run.
+  - **Settled or not adopted:** S01, elapsed time and the DST day (`DueDateDstTest`); S08, a real correction replays every
+    row on today's set, with REVIEW_FORECAST holding what was issued; a real correction of a merged topic replays its combined
+    history; S14, repeated refits share data (issue #48); R08, backups read the library into memory (measured); U07, a crash
+    between the restore's transaction and its settings; U15, "Not today" on the reminder means every due review; L01, a
+    recall-first mode (declined twice); L02, Hard for a heavy topic (the owner's definition); L03, one rating per topic (#47).
+  - **On an emulator** (Android 8.0, the R8 release, 2026-12-27). The exact 1.1 APK of the owner's phone (re-signed with the
+    SDK debug key) with the seed and one 1.2-million-character note: Home from that topic's page ended the app
+    (`TransactionTooLargeException`, a 2.4 MB saved state). 1.1.2 (6) installed over it changed no row but the APP_VERSION
+    event, and the same steps wrote the text to `cache/drafts` and the app lived on. A normal unsaved draft came back after
+    `kill -9`. Restore refused a file without topics and one missing a `reviewCount`, database unchanged; "Bring back the
+    library from before the last restore" returned every row. A renamed topic's notification took the new title; with the
+    reminder channel off no reminder was posted. Both charts, the Jalali picker and the switch to Persian were looked at. The phone's
+    v18 export replayed 125 of 125. On a 320 dp screen the consistency chart prints today's label as "…" (an old flaw; at
+    413 dp it shows). Not checked: the Samsung, One UI, Doze over real days.
+  - **Its ladder comparison is right, and is in RESEARCH.md §2.5.** Over one simulated year at equal modeled effort a
+    disciplined fixed ladder (1-3-7-14-30-60-120-240-365, most overdue for its step first) scores 0.2–0.6 points HIGHER on
+    the average quiz, and Yadora's weakest tenth is 3.8–6.5 points higher in all 32 seeds. Re-run here, same numbers. At a
+    limit of 10 a day both reverse (+0.7 and −1.3). So never claim a better average than a disciplined ladder: the claim is
+    the weakest topics, and not needing the discipline.
 - Exact alarms: ONLY `SCHEDULE_EXACT_ALARM` is declared (user-grantable; inexact
   fallback + Reminder Health + permission-regrant receiver handle denial).
   `USE_EXACT_ALARM` was removed 2026-07 per Play policy (declare one, not both).

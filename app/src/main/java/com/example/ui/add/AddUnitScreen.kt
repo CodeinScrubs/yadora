@@ -126,19 +126,23 @@ class AddUnitViewModel(val repository: MedReviewRepository) : ViewModel() {
             // "Am I editing?" comes from the nav argument, NOT from whether the row has finished
             // loading — see editingUnitId.
             val isEditing = editingUnitId != null
-            // Block true duplicates on NEW topics only (editing an existing one is never a dup of itself).
-            if (!isEditing && repository.isDuplicate(title, subjectId, notes, source)) {
+            // Block true duplicates on NEW topics only (editing an existing one is never a dup of itself). A lookup that
+            // fails is a save that failed, like the write below: it used to end the app (an outside audit, 2026-12-27).
+            val duplicate = savedWrite("looking for the same topic") {
+                if (isEditing) false to null
+                else if (repository.isDuplicate(title, subjectId, notes, source, recallPrompt = prompt)) true to null
+                // An ARCHIVED topic with this title: OFFER to restore it (with its whole history). Only an
+                // offer — the dialog's "Create new" re-invokes save with the check skipped, so a same-title
+                // topic that's genuinely different (e.g. another subject) is never blocked.
+                else false to (if (skipArchivedDuplicateCheck) null else repository.findArchivedDuplicate(title))
+            }.getOrElse { onError(); return@launch }
+            if (duplicate.first) {
                 onDuplicate()
                 return@launch
             }
-            // An ARCHIVED topic with this title: OFFER to restore it (with its whole history). Only an
-            // offer — the dialog's "Create new" re-invokes save with the check skipped, so a same-title
-            // topic that's genuinely different (e.g. another subject) is never blocked.
-            if (!isEditing && !skipArchivedDuplicateCheck) {
-                repository.findArchivedDuplicate(title)?.let { archived ->
-                    onArchivedDuplicate(archived)
-                    return@launch
-                }
+            duplicate.second?.let { archived ->
+                onArchivedDuplicate(archived)
+                return@launch
             }
             // The DB write runs NonCancellable: navigating back clears this ViewModel and cancels its
             // scope, and without this guard the insert/update could be aborted mid-flight, silently
@@ -176,35 +180,19 @@ class AddUnitViewModel(val repository: MedReviewRepository) : ViewModel() {
                         )
                         // Turning IMPORTANT ON responds immediately (#15): recompute the current interval
                         // under the tighter retention target from the stored memory state, never later than
-                        // what was already scheduled. A subsequent history edit recomputes from the logs
-                        // (which store per-review importance), so this is a one-time convenience reschedule.
+                        // what was already scheduled.
                         suspend fun tightenedForImportant(row: StudyUnitEntity): StudyUnitEntity {
-                            if (row.lastReviewedAt == null) return row
                             // The per-user interval correction, refreshed from the logs right before it is
                             // used — the review session and a rating correction do the same.
-                            repository.refreshMemoryModel(recalibrate = true)
-                            // Through the topic's OWN model: a stored stability only means something
-                            // together with the model that produced it, and re-deriving the interval on
-                            // the wrong curve would set a date the next real review then disagrees with.
-                            val tighter = MedScheduler.scheduledIntervalDays(
-                                row.stability,
-                                MedScheduler.effectiveRetention(true),
-                                MedScheduler.MemoryModel.of(row.memoryModel),
-                                // ...and its own weight set, for the same reason.
-                                row.parameterSetId,
-                            ).coerceIn(MedScheduler.MIN_INTERVAL_DAYS, MedScheduler.MAX_INTERVAL_DAYS)
-                            return TopicEdit.applyImportantInterval(row, tighter)
+                            if (row.lastReviewedAt != null) repository.refreshMemoryModel(recalibrate = true)
+                            return repository.tightenedForImportant(row)
                         }
-                        // The study date is the replay origin: when it moves, the schedule is recomputed
-                        // from it atomically with the edit — the whole history of a rated topic, the due
-                        // date of an unrated one. Unrated topics used to skip this, so moving their study
-                        // date in this form left them due on the old day.
+                        // What follows from the study date moves with it, atomically with the edit: the due date of an
+                        // unrated topic. A rated one counts from its ratings and keeps its schedule.
                         if (plan.studyDateChanged) {
-                            repository.updateUnitReplayingHistory(plan.updated)
-                            // A next-review date picked in the same save is the learner's deferral, and the replay
-                            // gives a rated topic the model's date (it supersedes a deferral made BEFORE it): the
-                            // picked date was dropped without a word (a production review, 2026-10-10). An unrated
-                            // topic keeps it already (updateUnitReplayingHistory).
+                            repository.updateUnitMovingStudyDate(plan.updated)
+                            // A next-review date picked in the same save is the learner's deferral: a legacy history
+                            // that is replayed for its study date must not drop it (a production review, 2026-10-10).
                             if (plan.nextDateChanged && plan.updated.deferredUntil != null) {
                                 repository.getUnitById(editingId)?.let { replayed ->
                                     if (replayed.deferredUntil != plan.updated.deferredUntil) repository.updateUnit(
@@ -212,10 +200,8 @@ class AddUnitViewModel(val repository: MedReviewRepository) : ViewModel() {
                                     )
                                 }
                             }
-                            // Important switched on in the same save: tighten the REPLAYED row. It used to be
-                            // tightened first and then overwritten by the replay, which recomputes from the logs
-                            // (they record the importance each review had), so the switch did nothing until the
-                            // next review (found by an outside review, 2026-09-27).
+                            // Important switched on in the same save: tighten the row as it was written, after any
+                            // replay, not before it (found by an outside review, 2026-09-27).
                             if (plan.tightenForImportant) {
                                 repository.getUnitById(editingId)?.let { replayed ->
                                     val tightened = tightenedForImportant(replayed)
@@ -395,10 +381,11 @@ fun AddUnitScreen(
     
     // rememberSaveable: a half-typed topic must survive rotation / process death — losing the user's
     // notes to a screen rotation is unacceptable data loss for a capture flow.
-    var title by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-    var notes by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-    var recallPrompt by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-    var keyPointsText by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    val drafts = androidx.compose.ui.platform.LocalContext.current.let { ctx -> remember { DraftTextSaver(DraftTextSaver.dir(ctx)).saver } }
+    var title by androidx.compose.runtime.saveable.rememberSaveable(stateSaver = drafts) { mutableStateOf("") }
+    var notes by androidx.compose.runtime.saveable.rememberSaveable(stateSaver = drafts) { mutableStateOf("") }
+    var recallPrompt by androidx.compose.runtime.saveable.rememberSaveable(stateSaver = drafts) { mutableStateOf("") }
+    var keyPointsText by androidx.compose.runtime.saveable.rememberSaveable(stateSaver = drafts) { mutableStateOf("") }
     // Key points are reference text now (KeyPoints). The field is offered only for a topic that already
     // has some, so they can still be read, edited or cleared; new topics use the notes.
     var showKeyPointsField by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -429,7 +416,7 @@ fun AddUnitScreen(
     var showAddSubjectDialog by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var newSubjectName by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var newSubjectColor by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-    var sourceLink by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var sourceLink by androidx.compose.runtime.saveable.rememberSaveable(stateSaver = drafts) { mutableStateOf("") }
 
     // Populate ONCE per edit session: without the guard, rotation re-runs this effect and clobbers
     // the user's in-progress (rememberSaveable-restored) edits with the stored DB values.
@@ -513,7 +500,7 @@ fun AddUnitScreen(
             loadedStudiedAt = loadedStudiedAt, loadedNextReviewAt = loadedNextReviewAt,
             onSaved = { newId ->
                 com.example.notifications.NotificationScheduler.scheduleDailyReminder(reminderContext)
-                com.example.notifications.TodayRefresh.afterChange(reminderContext) // new topic changes today's count
+                com.example.notifications.TodayRefresh.afterChange(reminderContext, changedTopic = unitId) // new topic changes today's count
                 when {
                     rateNowAfterSave && newId != null -> onRateNow(newId)
                     reviewNowAfterSave && unitId != null -> onReviewNow(unitId)
@@ -525,7 +512,7 @@ fun AddUnitScreen(
                 saving = false
                 android.widget.Toast.makeText(
                     reminderContext,
-                    if (strings.languageCode == "fa") "این مبحث از قبل وجود دارد. برای تفکیک، درس یا یادداشت متفاوتی اضافه کن." else if (strings.languageCode == "de") "Dieses Thema gibt es schon. Gib einem der beiden ein anderes Fach oder eine andere Notiz." else "This topic already exists. To keep both, give one a different subject or note.",
+                    if (strings.languageCode == "fa") "این مبحث از قبل وجود دارد. برای نگه داشتن هر دو، درس یا یادداشت متفاوتی اضافه کن." else if (strings.languageCode == "de") "Dieses Thema gibt es schon. Gib einem der beiden ein anderes Fach oder eine andere Notiz." else "This topic already exists. To keep both, give one a different subject or note.",
                     android.widget.Toast.LENGTH_LONG
                 ).show()
             },
@@ -822,7 +809,7 @@ fun AddUnitScreen(
                         Column {
                             OutlinedTextField(
                                 value = newSubjectName,
-                                onValueChange = { newSubjectName = it },
+                                onValueChange = { newSubjectName = it.take(com.example.data.repository.MedReviewRepository.MAX_SUBJECT_NAME) },
                                 label = { Text(strings.subjectName) },
                                 textStyle = LocalTextStyle.current.autoDirection(),
                                 singleLine = true
@@ -962,11 +949,10 @@ fun AddUnitScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            // The study date is the replay origin: changing it after real reviews exist
-                            // rebuilds this topic's whole schedule history — warn, don't surprise.
+                            // A rated topic counts from its ratings: say so, or a learner expects its dates to move.
                             if ((viewModel.existingUnit?.reviewCount ?: 0) > 0) {
                                 Text(
-                                    if (strings.languageCode == "fa") "تغییر این تاریخ، تاریخچهٔ مرور این مبحث را بازمحاسبه می‌کند." else if (strings.languageCode == "de") "Wenn du dieses Datum änderst, wird der Wiederholungsverlauf neu berechnet." else "Changing this date recalculates this topic's review history.",
+                                    if (strings.languageCode == "fa") "برنامهٔ مرور از ارزیابی‌ها حساب می‌شود و با تغییر این تاریخ عوض نمی‌شود." else if (strings.languageCode == "de") "Der Wiederholungsplan zählt ab deinen Bewertungen; dieses Datum ändert ihn nicht." else "The review schedule counts from your ratings; changing this date does not move it.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.tertiary
                                 )
@@ -1404,15 +1390,25 @@ fun AddUnitScreen(
     }
 
     if (showStudiedAtPicker) {
+        // A rated topic was studied before its first rating, or on that day.
+        val latestStudy = editingLogs.minWithOrNull(com.example.data.local.entity.REVIEW_HISTORY_ORDER)?.reviewedAt
         if (useJalali) {
             // Jalali-calendar users pick on a real Jalali (شمسی) grid — leap years exact.
             com.example.ui.components.JalaliDatePickerDialog(
                 initialMillis = studiedAt ?: System.currentTimeMillis(),
+                latestMillis = latestStudy,
                 onDismiss = { showStudiedAtPicker = false },
                 onConfirm = { millis -> studiedAt = keepIfSameDay(studiedOn(millis), studiedAt); showStudiedAtPicker = false },
             )
         } else {
-            val datePickerState = rememberDatePickerState(initialSelectedDateMillis = com.example.ui.i18n.AppDate.pickerSelection(studiedAt ?: System.currentTimeMillis()))
+            val lastDay = latestStudy?.let { com.example.domain.model.ReviewDay.day(it, java.time.ZoneId.systemDefault()) }
+            val datePickerState = rememberDatePickerState(
+                initialSelectedDateMillis = com.example.ui.i18n.AppDate.pickerSelection(studiedAt ?: System.currentTimeMillis()),
+                selectableDates = object : SelectableDates {
+                    override fun isSelectableDate(utcTimeMillis: Long): Boolean =
+                        lastDay == null || java.time.Instant.ofEpochMilli(utcTimeMillis).atZone(java.time.ZoneOffset.UTC).toLocalDate() <= lastDay
+                },
+            )
             DatePickerDialog(
                 onDismissRequest = { showStudiedAtPicker = false },
                 confirmButton = {

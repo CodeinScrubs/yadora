@@ -216,7 +216,7 @@ def run(p: Policy, w: World, seed: int):
                 def value_linear(t):
                     r = sched.retrievability(day - t.last_day, t.s)
                     gain = sched.next_state(ym.State(t.s, t.d), day - t.last_day, ym.GOOD).stability
-                    return min(v_w * (1 - r) * r * max((gain - t.s) / t.s, 0.0), v_cap) + l_w * max(day - t.model_due, 0.0)
+                    return min(v_w * (1 - r) * r * max((gain - t.s) / t.s, 0.0), v_cap) + l_w * max(day + REVIEW_HOUR_FRACTION - t.model_due, 0.0)
                 due.sort(key=lambda t: (-value_linear(t), t.model_due, t.tid))
             elif p.order == "lateness":
                 due.sort(key=lambda t: (-priority_lateness_only(t, day), t.model_due, t.tid))

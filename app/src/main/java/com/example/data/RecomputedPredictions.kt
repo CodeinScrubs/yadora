@@ -24,7 +24,9 @@ import com.example.data.local.entity.ReviewLogEntity
  * made before the merge used to find none of its logs afterwards, and the predictions it recomputed counted again (a
  * production review, 2026-10-10). Its range now applies to the logs of every topic a MERGE event moved them to as well
  * ([ownersOf]). On the survivor that range can also hold logs of its own that were never recomputed; leaving a few true
- * predictions out costs a little evidence, while counting a recomputed one would bias it.
+ * predictions out costs a little evidence, while counting a recomputed one would bias it. Only merges made AFTER the
+ * correction moved those logs: a copy restored from the trash and corrected later has a history of its own, and its
+ * corrections used to be taken out of the survivor's evidence as well (an outside audit, 2026-12-27).
  */
 object RecomputedPredictions {
 
@@ -37,15 +39,14 @@ object RecomputedPredictions {
             (if (inclusive) l.id >= corrected else l.id > corrected) && (upTo?.let { l.id <= it } ?: (l.reviewedAt < at))
     }
 
-    /** [events]: the corrections and the MERGE events (`EventLogDao.getCorrectionEvents`). */
+    /** [events]: the corrections and the MERGE events, in the order they were saved (`EventLogDao.getCorrectionEvents`). */
     fun ids(logs: List<ReviewLogEntity>, events: List<EventLogEntity>): Set<Long> {
         val byUnit = HashMap<Long, MutableList<Correction>>()
-        val survivor = survivors(events)
-        for (e in events) {
+        for ((position, e) in events.withIndex()) {
             if ((e.type != EVENT && e.type != DATE_EVENT) || e.unitId == null) continue
             val logId = correctedLogId(e.detail) ?: continue
             val correction = Correction(logId, lastLogId(e.detail), e.at, inclusive = e.type == DATE_EVENT)
-            for (owner in ownersOf(e.unitId, survivor)) byUnit.getOrPut(owner) { mutableListOf() } += correction
+            for (owner in ownersOf(e.unitId, events, position)) byUnit.getOrPut(owner) { mutableListOf() } += correction
         }
         if (byUnit.isEmpty()) return emptySet()
         return logs.asSequence()
@@ -56,31 +57,26 @@ object RecomputedPredictions {
 
     /** Every topic whose logs [ids] has to read: the corrected topics and the topics merges moved their logs to. */
     fun affectedUnits(events: List<EventLogEntity>): Set<Long> {
-        val survivor = survivors(events)
-        return events.asSequence()
-            .filter { (it.type == EVENT || it.type == DATE_EVENT) && it.unitId != null }
-            .flatMap { ownersOf(it.unitId!!, survivor) }
+        return events.withIndex().asSequence()
+            .filter { (_, e) -> (e.type == EVENT || e.type == DATE_EVENT) && e.unitId != null }
+            .flatMap { (position, e) -> ownersOf(e.unitId!!, events, position) }
             .toSet()
     }
 
-    /** Absorbed topic -> the topic that absorbed it, from the MERGE events (survivor in unitId, absorbed ids in detail). */
-    private fun survivors(events: List<EventLogEntity>): Map<Long, Long> {
-        val out = HashMap<Long, Long>()
-        for (e in events) {
-            if (e.type != MERGE_EVENT || e.unitId == null) continue
-            for (part in (e.detail ?: "").split(',')) part.trim().toLongOrNull()?.let { if (it != e.unitId) out[it] = e.unitId }
-        }
-        return out
-    }
-
-    /** [unitId] and every topic its logs were moved to by a merge, then by a merge of that one, and so on. */
-    private fun ownersOf(unitId: Long, survivor: Map<Long, Long>): Set<Long> {
+    /**
+     * [unitId] and every topic its logs were moved to by a merge saved after [position] in [events], then by a later
+     * merge of that one, and so on (a MERGE event holds the survivor in unitId, the absorbed ids in its detail).
+     */
+    private fun ownersOf(unitId: Long, events: List<EventLogEntity>, position: Int): Set<Long> {
         val out = linkedSetOf(unitId)
         var at = unitId
-        while (true) {
-            val next = survivor[at] ?: break
-            if (!out.add(next)) break // a cycle cannot come from real merges, but must not loop
-            at = next
+        for (i in position + 1 until events.size) {
+            val e = events[i]
+            if (e.type != MERGE_EVENT || e.unitId == null || e.unitId == at) continue
+            if ((e.detail ?: "").split(',').any { it.trim().toLongOrNull() == at }) {
+                at = e.unitId
+                out += at
+            }
         }
         return out
     }

@@ -41,12 +41,13 @@ interface EventLogDao {
 
     /**
      * Every correction, of a rating or of the day a review happened, and every merge, which moves a corrected topic's
-     * logs (com.example.data.RecomputedPredictions reads which predictions each correction recomputed).
+     * logs (com.example.data.RecomputedPredictions reads which predictions each correction recomputed). In the order they
+     * were saved: a merge moved only what had been corrected before it.
      */
-    @Query("SELECT * FROM event_logs WHERE type IN ('RATING_CORRECTED', 'REVIEW_DATE_CORRECTED', 'MERGE')")
+    @Query("SELECT * FROM event_logs WHERE type IN ('RATING_CORRECTED', 'REVIEW_DATE_CORRECTED', 'MERGE') ORDER BY id ASC")
     suspend fun getCorrectionEvents(): List<EventLogEntity>
 
     /** [getCorrectionEvents] as a Flow, for the Progress screen's calibration card. */
-    @Query("SELECT * FROM event_logs WHERE type IN ('RATING_CORRECTED', 'REVIEW_DATE_CORRECTED', 'MERGE')")
+    @Query("SELECT * FROM event_logs WHERE type IN ('RATING_CORRECTED', 'REVIEW_DATE_CORRECTED', 'MERGE') ORDER BY id ASC")
     fun observeCorrectionEvents(): kotlinx.coroutines.flow.Flow<List<EventLogEntity>>
 }

@@ -25,8 +25,8 @@ android {
     // hand to anyone, or Android refuses to install the update over the old one.
     // It only orders uploads: the formats this build reads and writes are versioned in their own code
     // (AppDatabase, BackupManager, AnalyticsExporter). This line used to list them and went stale.
-    versionCode = 5
-    versionName = "1.1.1"
+    versionCode = 6
+    versionName = "1.1.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
