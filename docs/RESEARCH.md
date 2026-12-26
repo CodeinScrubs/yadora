@@ -368,8 +368,10 @@ them. So a learner who keeps a sensible ladder exactly, at the same effort, does
 schedule and a little better. The order matters more than the horizon: the ladder of the two-year table, which serves the
 oldest date first, stays 0.3 points BELOW Yadora over one year as well (95.0 against 95.3%, 8 seeds, Yadora ahead in 6) and
 its weakest tenth at 77.6%. What the model buys is the weakest
-topics, and not having to keep the ladder well. Where the daily limit binds all year (10 a day; the audit's run, not
-repeated here) both signs turn: average +0.7, weakest tenth −1.3. The usual limits apply: the simulated memory is FSRS-6 itself, and nobody has compared real students.
+topics, and not having to keep the ladder well. Where the daily limit binds all year (10 a day) both signs
+turn: 90.3 / 89.6% on average (+0.7, Yadora ahead in 15 of 16 seeds) and 69.0 / 70.1% for the weakest tenth (−1.1, ahead in
+4 of 16; the audit's own run gave +0.7 and −1.3). A limit far below what falls due costs the weakest topics most, under
+either rule. The usual limits apply: the simulated memory is FSRS-6 itself, and nobody has compared real students.
 
 **Checked on the real code.** `TwoYearSoakTest` runs the same case through the app itself:
 

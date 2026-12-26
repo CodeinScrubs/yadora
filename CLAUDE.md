@@ -1977,7 +1977,7 @@ These were decided deliberately. Re-suggesting them wastes a session:
   - **Its ladder comparison is right, and is in RESEARCH.md §2.5.** Over one simulated year at equal modeled effort a
     disciplined fixed ladder (1-3-7-14-30-60-120-240-365, most overdue for its step first) scores 0.2–0.6 points HIGHER on
     the average quiz, and Yadora's weakest tenth is 3.8–6.5 points higher in all 32 seeds. Re-run here, same numbers. At a
-    limit of 10 a day both reverse (+0.7 and −1.3). So never claim a better average than a disciplined ladder: the claim is
+    limit of 10 a day both reverse (+0.7 and −1.1, 16 seeds). So never claim a better average than a disciplined ladder: the claim is
     the weakest topics, and not needing the discipline.
 - Exact alarms: ONLY `SCHEDULE_EXACT_ALARM` is declared (user-grantable; inexact
   fallback + Reminder Health + permission-regrant receiver handle denial).
