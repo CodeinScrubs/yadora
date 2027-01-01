@@ -185,6 +185,13 @@ object AutoBackup {
             writeTo(entry)?.let { return Outcome.Failed(it) }
         }
 
+        // The backup is written and complete. Tidying the folder can fail on its own (a provider that is busy or offline
+        // for a moment), and that used to be reported as "backup failed" (found 2027-01-01); the next run tidies up.
+        runCatching { prune(folder, owner, at, kept = entry, keptName = name) }
+        return Outcome.Written(entry.name)
+    }
+
+    private fun prune(folder: Folder, owner: UUID, at: LocalDateTime, kept: Folder.Entry, keptName: String) {
         // A shared tree can contain another phone's full library. Normalize only this installation's
         // names for rotation, including provider copies ending in " (1).json". Legacy files have no owner.
         val ownerSuffix = Regex("""_${owner}(?=(?: \(\d+\))?\.json$)""")
@@ -194,12 +201,11 @@ object AutoBackup {
         }
         val doomed = toDelete(ownFiles.map { it.second }).toSet()
         for ((file, plainName) in ownFiles) {
-            if (file.handle == entry.handle || file.name == entry.name || file.name == name) continue
+            if (file.handle == kept.handle || file.name == kept.name || file.name == keptName) continue
             if (plainName in doomed || isStaleStaged(plainName, at)) {
                 runCatching { folder.delete(file) }
             }
         }
-        return Outcome.Written(entry.name)
     }
 
     fun treeUri(context: Context): Uri? =

@@ -161,6 +161,30 @@ class ScheduleAfterEditTest {
     }
 
     /**
+     * Switched on under one calibration and corrected under another, the date moved; switched off and on again under a
+     * higher target, the longer interval came back (RandomUseTest, 2027-01-01).
+     */
+    @Test
+    fun `a correction that leaves the last review alone leaves the Important interval alone`() = runBlocking {
+        for (importantAtReview in listOf(false, true)) {
+            val id = topic(at = base)
+            repo.updateUnit(row(id).copy(highYield = importantAtReview))
+            val first = rate(id, base)
+            rate(id, base + 4 * day)
+            MedScheduler.calibrationScale = 0.7
+            repo.updateUnit(repo.tightenedForImportant(row(id).copy(highYield = true)))
+            val before = row(id)
+            assertTrue("brought forward", before.currentIntervalDays < db.reviewLogDao().getLogsForUnitOnce(id).maxBy { it.id }.nextIntervalDays)
+            repo.editReviewRating(id, first.logId, MemoryRating.Good, UnderstandingRating.Partial)
+            assertEquals("only an old understanding changed", schedule(before), schedule(row(id)))
+            repo.editReviewRating(id, first.logId, MemoryRating.Easy, UnderstandingRating.Partial)
+            val after = row(id)
+            val allowed = MedScheduler.scheduledIntervalDays(after.stability, MedScheduler.effectiveRetention(true), MedScheduler.CURRENT_MODEL, after.parameterSetId)
+            assertTrue("still Important: ${after.currentIntervalDays} days at most $allowed", after.currentIntervalDays <= allowed + 1e-6)
+        }
+    }
+
+    /**
      * Which predictions a correction recomputed was read through every merge of the topic, before and after: a second merge
      * of a copy restored from the trash hid the first one's, and a correction made after a merge marked the survivor's own.
      */

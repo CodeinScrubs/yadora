@@ -95,7 +95,7 @@ def test_real_export_replays_exactly():
 def test_a_clock_set_back_and_a_corrected_rating_replay_exactly():
     """The fixture holds a topic reviewed with the clock set back (a later review with an earlier time) and one
     corrected rating (export v14). Both replay exactly in saved order, and the predictions the correction recomputed
-    are left out of the calibration evidence here (the app's own calibration still counts them; recorded in CLAUDE.md)."""
+    are left out of the calibration evidence, here as in the app's own calibration (RecomputedPredictions)."""
     d = fixture()
     by_unit = {}
     for log in d["reviewLogs"]:
@@ -446,7 +446,9 @@ def test_d4_needs_evidence_from_each_learner():
 
 def test_second_looks_the_same_day_do_not_move_the_calibration():
     d = fixture()
-    before = run([d])[0]["calibration"]
+    tables = ("calibration", "by_review_number", "by_participant", "by_important", "by_notes", "by_session", "by_subject")
+    summary = run([d])[0]
+    before = {t: summary[t] for t in tables}
     rows = rows_of(d)
     late_look = next(r for r in rows if r.is_recall and r.elapsed_days and r.elapsed_days >= 1 and not r.recomputed)
     with tempfile.TemporaryDirectory():
@@ -457,7 +459,8 @@ def test_second_looks_the_same_day_do_not_move_the_calibration():
         summary = run([d])[0]
     finally:
         analyze.build_rows = original
-    assert summary["calibration"] == before
+    for t in tables:
+        assert summary[t] == before[t], f"{t} counted second looks the report says it leaves out"
     assert summary["by_elapsed"]["same day"]["n"] >= 200, "they are still shown, in their own row"
     print("two hundred second looks on the same day leave the calibration and D2 as they were")
 
@@ -852,11 +855,14 @@ def test_days_are_counted_in_the_zone_the_phone_was_in():
     """FSRS-6 counts local calendar days in the zone the phone is in at the review. Read in another zone (here +07:00,
     where the fixture's 20:xx Tehran reviews fall on both sides of midnight), the counts differ: each is flagged on
     its own row, and the predictions and intervals still replay exactly, because the chain follows the stored counts
-    as the app's replays do. With the phone's own TIME_ZONE record (export v15) every count matches again."""
+    as the app's replays do. With the phone's own TIME_ZONE record (export v15) every count matches again. Since export
+    v15 each review's forecast names its zone as well, and then the file needs nothing else."""
     d = fixture()
     moved = copy.deepcopy(d)
     moved["environment"]["timeZoneId"] = "Asia/Bangkok"
     moved["environment"]["utcOffsetMinutesAtExport"] = 420
+    assert not [r for r in rows_of(moved) if r.mismatch], "each forecast names the zone its days were counted in"
+    moved["eventLogs"] = [e for e in moved["eventLogs"] if e["type"] not in ("REVIEW_FORECAST", "REVIEW_DATE_CORRECTED")]
     rows = rows_of(moved)
     flagged = [r for r in rows if r.mismatch]
     assert flagged, "some reviews must cross midnight at +07:00"
@@ -870,6 +876,35 @@ def test_days_are_counted_in_the_zone_the_phone_was_in():
     assert summary["integrity"]["mismatched"] == 0, summary["integrity"]
     assert "time zones on this phone: Asia/Tehran from" in files["report.md"]
     print(f"days are counted in the zone the phone was in ({len(flagged)} reviews read in another zone, none with its record)")
+
+
+def test_a_day_count_is_read_in_the_zone_it_was_made_in():
+    """A count is made when the review is SAVED, and again when its day (or the day of the review before it) is
+    corrected. Simulated learners who travelled and corrected days (RandomUseTest, 2027-01-01) had right counts that this
+    replay called mismatches, because it read them in the zone of the day the review was said to have happened."""
+    day = 86_400_000
+    logs = [dict(id=i, studyUnitId=7, reviewedAt=at * day, loggedAt=saved * day)
+            for i, at, saved in ((1, 1, 1), (2, 5, 12), (3, 13, 13), (4, 15, 15), (5, 16, 16), (6, 30, 30))]
+    logs.append(dict(id=7, studyUnitId=8, reviewedAt=14 * day, loggedAt=14 * day))
+
+    def zones(*events):
+        d = dict(reviewLogs=copy.deepcopy(logs), eventLogs=[
+            dict(id=1, at=0, type="TIME_ZONE", unitId=None, detail="zone=Asia/Tehran offset=+03:30 previous=none"),
+            dict(id=2, at=10 * day, type="TIME_ZONE", unitId=None, detail="zone=Europe/Berlin offset=+01:00 previous=Asia/Tehran"),
+            dict(id=3, at=20 * day, type="TIME_ZONE", unitId=None, detail="zone=Asia/Tokyo offset=+09:00 previous=Europe/Berlin"),
+            *events])
+        of = analyze.count_zones(d, None)
+        return {log["id"]: str(of(log)) for log in logs}
+
+    plain = {1: "Asia/Tehran", 2: "Europe/Berlin", 3: "Europe/Berlin", 4: "Europe/Berlin", 5: "Europe/Berlin", 6: "Asia/Tokyo", 7: "Europe/Berlin"}
+    assert zones() == plain, "a review dated back to Tehran and saved in Berlin was counted in Berlin"
+    forecast = dict(id=4, at=5 * day, type="REVIEW_FORECAST", unitId=7, detail="log=4 v=1 zone=Africa/Cairo p=0.9")
+    assert zones(forecast) == {**plain, 4: "Africa/Cairo"}, "the forecast's own zone comes first"
+    correction = dict(id=5, at=25 * day, type="REVIEW_DATE_CORRECTED", unitId=7, detail="log=4 upto=5 from=1 to=2")
+    assert zones(forecast, correction) == {**plain, 4: "Asia/Tokyo", 5: "Asia/Tokyo"}, "the moved review and the next one, where the phone was then"
+    named = dict(correction, detail="log=5 upto=5 from=1 to=2 zone=America/Los_Angeles")
+    assert zones(named) == {**plain, 5: "America/Los_Angeles"}, "the event's own zone, and not a review saved after the correction"
+    print("a day count is read in the zone it was made in: at the save, or at the correction of its day")
 
 
 def test_the_backlog_trend_compares_snapshots_taken_at_the_same_point_of_the_day():
@@ -1229,56 +1264,8 @@ def test_calibration_window_follows_saved_ids_and_filters_before_limiting():
 
 
 if __name__ == "__main__":
-    test_calibration_window_follows_saved_ids_and_filters_before_limiting()
-    test_optional_duration_does_not_break_other_participants()
-    test_real_export_replays_exactly()
-    test_a_clock_set_back_and_a_corrected_rating_replay_exactly()
-    test_a_correction_after_the_clock_went_back_still_marks_what_it_recomputed()
-    test_a_corrected_day_recomputes_the_moved_review_too()
-    test_a_correction_still_marks_its_logs_after_a_merge_moved_them()
-    test_only_a_merge_survivor_is_a_merged_topic()
-    test_a_phone_whose_reminders_never_came_is_judged()
-    test_the_pooled_lengthening_reads_the_learner_target_as_the_app_does()
-    test_important_is_read_as_each_review_was_scheduled()
-    test_summary_json_is_strict_json()
-    test_review_time_reports_coverage_before_the_minutes()
-    test_a_tampered_interval_is_caught()
-    test_a_tampered_prediction_and_elapsed_are_caught()
-    test_several_participants_and_duplicates()
-    test_rows_a_correction_recomputed_are_not_calibration_evidence()
-    test_a_file_that_is_not_whole_is_a_bug()
-    test_one_unreadable_field_does_not_stop_the_batch()
-    test_lateness_is_measured_from_the_date_the_app_had_set()
-    test_reviews_that_never_happened_count_as_late()
-    test_a_first_rating_saved_days_later_is_not_a_study_day_rating()
-    test_understanding_waits_for_answered_successes()
-    test_a_refused_reminder_is_not_a_delivered_one()
-    test_d4_needs_evidence_from_each_learner()
-    test_second_looks_the_same_day_do_not_move_the_calibration()
-    test_the_holdout_is_counted_over_reviews_the_fit_scores()
-    test_a_correction_after_a_merge_stays_with_its_own_topic()
-    test_calibration_slope_and_intercept_recover_a_planted_miscalibration()
-    test_method_comparison_is_made_within_each_learner()
-    test_the_clustered_interval_widens_when_a_topic_s_reviews_move_together()
-    test_the_raw_scale_interval_matches_its_real_sampling_spread()
-    test_generous_rating_shows_in_the_question_score_bands()
-    test_d2_and_d7_need_an_interval_that_excludes_zero()
-    test_subjects_and_the_spread_between_learners_are_reported()
-    test_reminder_delivery_finds_the_days_a_phone_never_reminded()
-    test_the_daily_load_and_the_app_builds_are_reported()
-    test_days_are_counted_in_the_zone_the_phone_was_in()
-    test_the_backlog_trend_compares_snapshots_taken_at_the_same_point_of_the_day()
-    test_settings_changes_are_listed_with_their_dates()
-    test_d3_says_what_it_checks()
-    test_a_backup_is_refused_with_an_explanation()
-    test_integrity_waits_when_the_schedule_cannot_be_fully_replayed()
-    test_cli_can_require_a_complete_replay()
-    test_a_file_saved_with_a_byte_order_mark_still_loads()
-    test_fitted_weights_saved_with_a_byte_order_mark_still_load_in_the_simulation()
-    test_the_summary_prints_on_a_console_that_cannot_encode_it()
-    test_a_malformed_export_is_set_aside_and_the_others_are_analysed()
-    test_history_missing_from_the_newest_export_is_reported()
-    test_pooled_validation_follows_saved_order_after_clock_rollback()
-    test_the_pooled_refit_must_meet_the_app_s_conditions()
-    test_each_learner_s_personal_set_is_its_own_calibration_group()
+    # Every test in this file, in order: a hand-kept list could leave one out without a word.
+    for name, test in list(globals().items()):
+        if name.startswith("test_"):
+            test()
     print("all checks passed")

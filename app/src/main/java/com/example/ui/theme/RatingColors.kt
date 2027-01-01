@@ -30,6 +30,26 @@ fun overdueTone(): StatusTone =
     if (isAppInDarkTheme()) StatusTone(OverdueDark, OverdueContainerDark, PaperSurfaceDark)
     else StatusTone(Overdue, OverdueContainer, Color.White)
 
+/**
+ * The colour of a memory state ("New", "Learning", "Building", "Strong", "NeedsRelearn") in Progress's ring and its
+ * legend: the strength bar's own seed-to-forest greens, grey before the first rating, sienna for a topic to relearn. Not the
+ * scheme's primary and secondary: those are one and the same green in the dark theme, so Strong and Learning could not be
+ * told apart, and primary changes with the accent the learner picks (found 2027-01-01).
+ */
+@Composable
+fun memoryStateColor(state: String): Color = memoryStateColor(state, isAppInDarkTheme())
+
+internal fun memoryStateColor(state: String, dark: Boolean): Color {
+    val greens = if (dark) StrengthGradientDark else StrengthGradient
+    return when (state) {
+        "Strong" -> greens[4]
+        "Building" -> greens[3]
+        "Learning" -> greens[2]
+        "NeedsRelearn" -> if (dark) ForgotDark else Forgot
+        else -> Color.Gray
+    }
+}
+
 @Composable
 fun ratingTone(rating: MemoryRating): RatingTone {
     val dark = isAppInDarkTheme()

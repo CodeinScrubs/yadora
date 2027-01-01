@@ -5,8 +5,10 @@ import androidx.core.content.edit
 import com.example.MedReviewApplication
 import com.example.data.local.entity.EventLogEntity
 import com.example.notifications.NotificationScheduler
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.ZoneId
 
 /**
@@ -36,8 +38,12 @@ object TimeZoneLog {
             lock.withLock {
                 val previous = prefs.getString(PREF_LAST_ZONE, null)
                 if (previous == zone.id) return
-                app.database.eventLogDao().insert(EventLogEntity(at = now, type = EVENT, detail = detail(zone, previous, now)))
-                prefs.edit { putString(PREF_LAST_ZONE, zone.id) }
+                // The event and its mark together: Android can stop the worker between the two, and the same change was
+                // recorded twice within 0.2 s (the owner's phone, 2026-12-27). AppVersionLog and DailySnapshot likewise.
+                withContext(NonCancellable) {
+                    app.database.eventLogDao().insert(EventLogEntity(at = now, type = EVENT, detail = detail(zone, previous, now)))
+                    prefs.edit { putString(PREF_LAST_ZONE, zone.id) }
+                }
             }
         }.onFailure { android.util.Log.w("Yadora", "time zone record failed", it) }
     }

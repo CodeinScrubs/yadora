@@ -19,10 +19,6 @@ data class AppStrings(
 
     // Today Screen
     val todayDateTitle: String = "Today's Review",
-    val overdue: String = "OVERDUE",
-    val priorityFocus: String = "PRIORITY FOCUS",
-    val upcoming: String = "UPCOMING",
-    val startReview: String = "Start Review Session",
     val nextReview: String = "Next: %s",
     val sessionComplete: String = "Session complete",
     
@@ -104,7 +100,6 @@ data class AppStrings(
     // One sentence: the method row just above already says a review can be done any way, and the screen must fit a phone.
     val memoryQuestionHint: String = "Your overall judgement, but Forgot if most of it was gone when you came back, even if you know it now.",
     val understandingNowQuestion: String = "How well do you understand it now?",
-    // Key points (DB v8): the scoring standard, ticked after the reveal.
     val dueNow: String = "Due Now",
     val needsRelearnState: String = "Needs Relearn",
 
@@ -141,10 +136,6 @@ val PersianStrings = AppStrings(
 
     // Today Screen
     todayDateTitle = "مرور امروز",
-    overdue = "عقب افتاده",
-    priorityFocus = "تمرکز با اولویت",
-    upcoming = "آینده",
-    startReview = "شروع جلسه مرور",
     nextReview = "بعدی: %s",
     sessionComplete = "جلسهٔ مرور تمام شد",
     
@@ -157,11 +148,11 @@ val PersianStrings = AppStrings(
     addEditTopic = "ویرایش مبحث",
     addNewTopic = "افزودن مبحث جدید",
     topicTitleLabel = "عنوان مبحث (مثلاً فتوسنتز)",
-    subjectFolder = "موضوع / پوشه",
-    noSubject = "بدون موضوع",
-    addNewSubject = "+ افزودن موضوع جدید",
-    subjectName = "نام موضوع",
-    newSubjectTitle = "موضوع جدید",
+    subjectFolder = "درس / پوشه",
+    noSubject = "بدون درس",
+    addNewSubject = "+ افزودن درس جدید",
+    subjectName = "نام درس",
+    newSubjectTitle = "درس جدید",
     add = "افزودن",
     highYieldTopic = "مبحث مهم",
     notesExplanation = "یادداشت‌ها / توضیحات",
@@ -170,7 +161,7 @@ val PersianStrings = AppStrings(
     lastStudiedAdded = "آخرین مطالعه / زمان ذخیره",
     today = "امروز",
     nextReviewDate = "تاریخ مرور بعدی",
-    okBtn = "تایید",
+    okBtn = "تأیید",
     appName = "یادورا",
     
     // Library Screen
@@ -218,7 +209,7 @@ val PersianStrings = AppStrings(
     memoryRating = "درجه‌بندی حافظه",
     understandingRating = "درجه‌بندی درک مطلب",
     memoryQuestion = "چقدر از آن یادت مانده بود؟",
-    memoryQuestionHint = "قضاوت کلی خودت؛ ولی اگر وقتی سراغش آمدی بیشترش رفته بود، «فراموش کردم»، حتی اگر الان بلدی.",
+    memoryQuestionHint = "قضاوت کلی خودت؛ ولی اگر وقتی سراغش آمدی بیشترش رفته بود، «فراموشی» را بزن، حتی اگر الان بلدی.",
     understandingNowQuestion = "الان چقدر آن را می‌فهمی؟",
     dueNow = "موعد الان",
     needsRelearnState = "نیاز به یادگیری مجدد",
@@ -251,10 +242,6 @@ val GermanStrings = AppStrings(
 
     // Today Screen
     todayDateTitle = "Heutige Wiederholung",
-    overdue = "ÜBERFÄLLIG",
-    priorityFocus = "PRIORITÄT",
-    upcoming = "ANSTEHEND",
-    startReview = "Wiederholung starten",
     nextReview = "Nächste: %s",
     sessionComplete = "Sitzung abgeschlossen",
 

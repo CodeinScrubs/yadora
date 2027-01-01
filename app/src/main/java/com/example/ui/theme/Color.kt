@@ -9,9 +9,6 @@ import androidx.compose.ui.graphics.Color
 // memory strength / rating / success). No decorative color. Rating colors form a warm→cool ramp
 // (effort→ease); "Forgot" is warm sienna, NOT alarm-red (red drives avoidance and makes users lie
 // to the scheduler, corrupting FSRS data).
-//
-// The legacy names (RedPrimary/RedLight/RedDark/Teal/Mint/Amber/HighYieldOrange/…) are kept as
-// ALIASES pointing at their new roles so existing screens keep compiling during the migration.
 // ============================================================================================
 
 // ---------------- LIGHT ----------------
@@ -100,34 +97,3 @@ val StrengthDark2 = Color(0xFF4E7A5A)
 val StrengthDark3 = Color(0xFF6BA47C)
 val StrengthDark4 = Color(0xFF8FBF9A)
 val StrengthGradientDark = listOf(StrengthDark0, StrengthDark1, StrengthDark2, StrengthDark3, StrengthDark4)
-
-// ---------------- LEGACY ALIASES (keep existing screens compiling during migration) ----------------
-val BackgroundOffWhite = PaperSurface
-val SurfaceSoftLight   = PaperContainer
-val RedPrimary         = Sage
-val RedLight           = SageContainer
-val RedDark            = SageDeep
-val Teal               = Strong
-val TealContainer      = SageContainer
-val Mint               = Strong
-val Amber              = HighYield
-val AmberContainer     = HighYieldContainer
-val HighYieldOrange    = HighYield
-val WeakAmber          = Overdue
-val ErrorRed           = DangerRed
-val TextDark           = InkPrimary
-val TextMuted          = InkVariant
-val BorderLight        = OutlineSoft
-
-val BackgroundDark     = PaperSurfaceDark
-val SurfaceDark        = PaperCardDark
-val SurfaceSoftDark    = PaperContainerDark
-val PrimaryDark        = SageDark
-val TealDark           = StrengthDark4
-val MintDark           = StrengthDark4
-val AmberDark          = HighYieldTone
-val HighYieldDark      = HighYieldTone
-val ErrorDark          = DangerRedDark
-val TextLight          = InkPrimaryDark
-val TextMutedDark      = InkVariantDark
-val BorderDark         = OutlineDark

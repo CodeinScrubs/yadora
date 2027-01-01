@@ -9,7 +9,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
@@ -116,14 +115,16 @@ object NotificationScheduler {
     private const val COLLISION_WINDOW_MS = 5L * 60 * 1000
 
     /**
-     * True when the CURRENT reminder channel can actually show notifications. Permission alone isn't
+     * True when the channel the NEXT reminder goes to can actually show notifications. Permission alone isn't
      * enough — a user can silence the channel (or all app notifications) in system settings, and the
-     * Reminder Health screen would otherwise show green while nothing can appear.
+     * Reminder Health screen would otherwise show green while nothing can appear. In alarm mode that is the alarm
+     * channel: this looked only at the ordinary one, and stayed green with the alarm channel off (found 2027-01-01).
      */
     fun isReminderChannelEnabled(context: Context): Boolean {
         // minSdk is 26, so notification channels always exist here.
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channel = nm.getNotificationChannel(channelId(context)) ?: return true // not created yet
+        val channel = nm.getNotificationChannel(if (alarmModeActive(context)) ALARM_CHANNEL_ID else channelId(context))
+            ?: return true // not created yet
         return channel.importance != NotificationManager.IMPORTANCE_NONE
     }
 
@@ -131,12 +132,8 @@ object NotificationScheduler {
      * False when Android would drop the reminder without telling the app: notifications switched off for Yadora, or for the
      * channel this reminder goes to.
      */
-    fun reminderCanShow(context: Context): Boolean {
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channel = nm.getNotificationChannel(if (alarmModeActive(context)) ALARM_CHANNEL_ID else channelId(context)) ?: return true
-        return channel.importance != NotificationManager.IMPORTANCE_NONE
-    }
+    fun reminderCanShow(context: Context): Boolean =
+        NotificationManagerCompat.from(context).areNotificationsEnabled() && isReminderChannelEnabled(context)
 
     /**
      * Channel id encodes the current sound/vibration prefs. Android notification channels are
@@ -761,7 +758,8 @@ object NotificationScheduler {
         if (alarmMode) {
             val dismissLabel = if (isFa) "قطع هشدار" else if (isDe) "Stopp" else "Dismiss"
             builder.addAction(0, dismissLabel, dismissPi)
-        } else {
+        } else if (sp.getBoolean("daily_reminder", true)) {
+            // Not on a test sent with reminders off: nothing would come back at the time the button names.
             builder.addAction(0, snoozeLabel, snoozePi)
         }
         if (largeIcon != null) builder.setLargeIcon(largeIcon)

@@ -26,11 +26,11 @@ class ReviewReminderReceiver : BroadcastReceiver() {
         val firedAt = System.currentTimeMillis()
         // OFF means OFF: an alarm armed before the user disabled reminders can still fire once —
         // swallow it here (and disarm) instead of showing a reminder the user opted out of.
-        // ACTION_TEST is exempt: the user explicitly tapped "send a test reminder".
+        // What the learner taps is not such an alarm. "Send a test reminder" works with reminders off too, and the
+        // buttons on what it shows must do what they say: its Dismiss only took the notification away and the full-screen
+        // alarm rang on, and its "Not today" moved no topic (found 2027-01-01).
         val sp = context.getSharedPreferences("medreview_settings", Context.MODE_PRIVATE)
-        if (!sp.getBoolean("daily_reminder", true) && intent.action != NotificationScheduler.ACTION_TEST &&
-            intent.action != TopicNotifications.ACTION_HIDE
-        ) {
+        if (!sp.getBoolean("daily_reminder", true) && intent.action !in WORKS_WITH_REMINDERS_OFF) {
             NotificationScheduler.remindersOff(context)
             return
         }
@@ -92,6 +92,7 @@ class ReviewReminderReceiver : BroadcastReceiver() {
             }
             NotificationScheduler.ACTION_SNOOZE -> {
                 // Re-remind later WITHOUT changing any topic's schedule. The topics go too, and come back with it.
+                AlarmRingActivity.dismissActive()
                 NotificationManagerCompat.from(context).cancel(NotificationScheduler.NOTIFICATION_ID)
                 TopicNotifications.cancelAll(context)
                 NotificationScheduler.scheduleSnooze(
@@ -122,7 +123,9 @@ class ReviewReminderReceiver : BroadcastReceiver() {
                 }.start()
             }
             NotificationScheduler.ACTION_NOT_TODAY -> {
-                // "Not today": push everything due to tomorrow morning — the guilt-free escape hatch.
+                // "Not today": push everything due to tomorrow morning — the guilt-free escape hatch. It answers a ringing
+                // alarm too: the ringer under the shade used to ring on until Dismiss or its five minutes.
+                AlarmRingActivity.dismissActive()
                 val pending = goAsync()
                 val appContext = context.applicationContext
                 Thread {
@@ -258,4 +261,14 @@ class ReviewReminderReceiver : BroadcastReceiver() {
         set(Calendar.SECOND, 59)
         set(Calendar.MILLISECOND, 999)
     }.timeInMillis
+
+    private companion object {
+        /** What the learner taps themselves, on a test reminder or a topic's notification. */
+        val WORKS_WITH_REMINDERS_OFF = setOf(
+            NotificationScheduler.ACTION_TEST,
+            NotificationScheduler.ACTION_DISMISS,
+            NotificationScheduler.ACTION_NOT_TODAY,
+            TopicNotifications.ACTION_HIDE,
+        )
+    }
 }

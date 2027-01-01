@@ -1,12 +1,19 @@
 package com.example.ui.today
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.MedReviewApplication
 import com.example.data.local.entity.StudyUnitEntity
@@ -99,7 +106,7 @@ class TodayShareTest {
         assertTrue("the rest are below it", belowTitles.all { top(it) > line })
         assertEquals("in the order of urgency", shareTitles.map(::top).sorted(), shareTitles.map(::top))
         assertEquals("in the order of urgency", belowTitles.map(::top).sorted(), belowTitles.map(::top))
-        assertTrue("no session to start", compose.onAllNodesWithText(EnglishStrings.startReview).fetchSemanticsNodes().isEmpty())
+        assertTrue("no session to start", compose.onAllNodesWithText("Start Review Session").fetchSemanticsNodes().isEmpty())
         assertTrue("no Spread out", compose.onAllNodesWithText("Spread", substring = true).fetchSemanticsNodes().isEmpty())
 
         compose.onNodeWithText(belowTitles.first()).performClick()
@@ -134,5 +141,43 @@ class TodayShareTest {
         assertTrue("no session summary for one topic", compose.onAllNodesWithText("Session summary").fetchSemanticsNodes().isEmpty())
         val log = runBlocking { app.database.reviewLogDao().getLogsForUnitOnce(id).single() }
         assertEquals("EXTRA", log.sessionKind)
+    }
+
+    private fun today() = compose.setContent {
+        MyApplicationTheme(languageCode = "en") {
+            CompositionLocalProvider(LocalStrings provides EnglishStrings) {
+                TodayScreen(
+                    repository = app.repository, onNavigateToAdd = {}, onNavigateToReview = {}, onNavigateToEdit = {},
+                    onNavigateToSettings = {},
+                )
+            }
+        }
+    }
+
+    /**
+     * The day's summary scrolls with the topics. It was pinned above the list, and on a phone held sideways, or at a large
+     * font, it left the list no room: no topic could be seen or reached (found 2027-01-01).
+     */
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land")
+    fun `on a phone held sideways the topics can be reached below the summary`() {
+        seed(System.currentTimeMillis())
+        today()
+        waitForText("4 topics for today")
+        compose.onNodeWithText("4 topics for today").assert(hasAnyAncestor(hasScrollAction()))
+        for (title in listOf("Asthma", "Heart failure drugs", "Beta-lactams", "Nephrotic syndrome")) {
+            compose.onNode(hasScrollAction()).performScrollToNode(hasText(title))
+            compose.onNodeWithText(title).assertIsDisplayed()
+        }
+    }
+
+    /** Today has nothing to select: a long press ticked and did nothing, and a screen reader offered "Select". */
+    @Test
+    fun `a topic on Today offers no long press`() {
+        seed(System.currentTimeMillis())
+        today()
+        waitForText("Asthma")
+        compose.onNodeWithText("Asthma").assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnLongClick))
     }
 }

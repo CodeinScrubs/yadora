@@ -6,8 +6,10 @@ import com.example.BuildConfig
 import com.example.MedReviewApplication
 import com.example.data.local.entity.EventLogEntity
 import com.example.notifications.NotificationScheduler
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * One APP_VERSION event the first time a build runs on this phone: its code and name, the code that ran before
@@ -51,15 +53,17 @@ object AppVersionLog {
             lock.withLock {
                 val previous = prefs.getInt(PREF_LAST_VERSION_CODE, 0)
                 if (previous == versionCode && prefs.getLong(PREF_LAST_INSTALLED_AT, 0L) == installedAt) return
-                app.database.eventLogDao().insert(
-                    EventLogEntity(
-                        type = EVENT,
-                        detail = "code=$versionCode name=$versionName previous=$previous installed=$installedAt",
+                withContext(NonCancellable) { // the event and its mark together (TimeZoneLog)
+                    app.database.eventLogDao().insert(
+                        EventLogEntity(
+                            type = EVENT,
+                            detail = "code=$versionCode name=$versionName previous=$previous installed=$installedAt",
+                        )
                     )
-                )
-                prefs.edit {
-                    putInt(PREF_LAST_VERSION_CODE, versionCode)
-                    putLong(PREF_LAST_INSTALLED_AT, installedAt)
+                    prefs.edit {
+                        putInt(PREF_LAST_VERSION_CODE, versionCode)
+                        putLong(PREF_LAST_INSTALLED_AT, installedAt)
+                    }
                 }
             }
         }.onFailure { android.util.Log.w("Yadora", "version record failed", it) }

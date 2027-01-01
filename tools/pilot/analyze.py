@@ -426,6 +426,48 @@ def zone_lookup(d: dict, export_tz):
     return at
 
 
+def count_zones(d: dict, export_tz):
+    """The zone a log's stored day count was made in, as a function of the log.
+
+    The app counts a review's days in the zone the phone is in when the review is SAVED, which for a review given a day
+    in the past need not be the zone of that day, and keeps that zone in the review's forecast (REVIEW_FORECAST `zone=`).
+    A day corrected later (REVIEW_DATE_CORRECTED) counts the moved review and the one after it again, in the zone of the
+    correction (the event's own `zone=`, export v18 with app 1.1.3; before that the zone the phone was in at the time).
+    Without either, the zone the phone was in when the review was saved, or happened (zone_lookup). Simulated learners
+    who travel and correct days found both cases: the count was right and this replay called it a mismatch
+    (RandomUseTest, 2027-01-01)."""
+    at = zone_lookup(d, export_tz)
+    zones: Dict[int, object] = {}
+    topic_of = {int(log["id"]): int(log["studyUnitId"]) for log in d.get("reviewLogs") or []}
+    ids_of: Dict[int, List[int]] = defaultdict(list)
+    for log_id in sorted(topic_of):
+        ids_of[topic_of[log_id]].append(log_id)
+    for e in saved_order(d):
+        kv = parse_detail(e.get("detail"))
+        log_id = as_int(kv.get("log"))
+        if log_id is None:
+            continue
+        if e.get("type") == "REVIEW_FORECAST":
+            zone = load_zone(kv.get("zone"))
+            if zone is not None:
+                zones.setdefault(log_id, zone)
+        elif e.get("type") == "REVIEW_DATE_CORRECTED":
+            zone = tz_from(kv.get("zone"), None, None) or at(int(e.get("at") or 0))
+            zones[log_id] = zone
+            following = next((i for i in ids_of.get(topic_of.get(log_id), []) if i > log_id), None)
+            upto = as_int(kv.get("upto"))
+            if following is not None and (upto is None or following <= upto):
+                zones[following] = zone
+
+    def zone_of_log(log: dict):
+        zone = zones.get(int(log["id"]))
+        if zone is not None:
+            return zone
+        saved = as_int(log.get("loggedAt"))
+        return at(saved if saved is not None and saved > 0 else int(log["reviewedAt"]))
+    return zone_of_log
+
+
 def stored_days(log: dict) -> Optional[float]:
     """MedScheduler.storedModelDays: the day count an FSRS-6 recall was scheduled with. The app's replays reuse it
     instead of counting again in today's zone (since 2026-10-04), and so does this replay's chain; the count is still
@@ -839,7 +881,7 @@ def replay_unit(logs: List[dict], unit: dict, weights: Tuple[float, ...], tz, me
     """The canonical reconstruction, under one weight set: the first log seeds, a later FIRST_STUDY log is a
     re-encoding exposure (moves the clock, not the state), every other log is a graded recall.
 
-    [tz] is a zone, or a function from a time to the zone the phone was in then (zone_lookup). A recall's days are
+    [tz] is a zone, or a function from a log to the zone its days were counted in (count_zones). A recall's days are
     counted in that zone (`counted`), as the phone counted them; the chain itself follows the day count the review
     was scheduled with when it is stored (`stored_days`), as the app's own replays do, so one day miscounted is
     reported on its own row instead of moving every later one. A merged topic is always counted again: its stored
@@ -848,7 +890,7 @@ def replay_unit(logs: List[dict], unit: dict, weights: Tuple[float, ...], tz, me
     Returns per log: state before/after, elapsed days, the recount, predicted recall, graded count before, and the
     memory interval the rules give (before fuzz) plus whether it is a first study.
     """
-    zone = tz if callable(tz) else (lambda ms: tz)
+    zone = tz if callable(tz) else (lambda log: tz)
     m = ym.Fsrs6(weights)
     out = []
     state = None
@@ -860,20 +902,20 @@ def replay_unit(logs: List[dict], unit: dict, weights: Tuple[float, ...], tz, me
         grade = ym.GRADE_OF.get(rating, ym.GOOD)
         if state is None:
             new = m.initial_state(grade)
-            elapsed = calendar_days(int(unit.get("studiedAt", t)), t, zone(t))
+            elapsed = calendar_days(int(unit.get("studiedAt", t)), t, zone(log))
             out.append(dict(before=None, after=new, elapsed=elapsed, counted=elapsed, predicted=None, graded_before=0,
                             first=True, exposure=False))
             state, last, graded = new, t, 1
             continue
         if log.get("logType") == "FIRST_STUDY":
-            counted = calendar_days(last, t, zone(t))
+            counted = calendar_days(last, t, zone(log))
             out.append(dict(before=state, after=state, elapsed=counted, counted=counted, predicted=None,
                             graded_before=graded, first=False, exposure=True))
             # An exposure moves the clock to it, never back (MedScheduler.exposureClock): a merged copy rated for an
             # earlier day can be saved after a later review of the other copy.
             last = max(last, t)
             continue
-        counted = calendar_days(last, t, zone(t))
+        counted = calendar_days(last, t, zone(log))
         stored = None if merged else stored_days(log)
         elapsed = counted if stored is None else stored
         r = m.retrievability(math.floor(elapsed), state.stability)
@@ -952,6 +994,7 @@ def build_rows(e: Export) -> Tuple[List[Row], List[dict]]:
     merged = merged_units(d)
     fixed = corrections(d)
     zone_at = zone_lookup(d, e.tz)
+    counted_in = count_zones(d, e.tz)
     issued = issued_due(d)
     by_unit: Dict[int, List[dict]] = defaultdict(list)
     for log in d["reviewLogs"]:
@@ -964,7 +1007,7 @@ def build_rows(e: Export) -> Tuple[List[Row], List[dict]]:
         replays = {}
         for sid in {int(l.get("parameterSetId", 0)) for l in logs}:
             if sid in sets:
-                replays[sid] = replay_unit(logs, unit, sets[sid], zone_at, merged=uid in merged)
+                replays[sid] = replay_unit(logs, unit, sets[sid], counted_in, merged=uid in merged)
         first_grade = None
         lapses = 0
         effective_due = effective_due_dates(logs)
@@ -1363,7 +1406,7 @@ def histories(exports: List[Export]) -> List[Tuple[str, int, List[dict], dict, o
     for e in exports:
         units = {int(u["id"]): u for u in e.data["studyUnits"]}
         merged = merged_units(e.data)
-        zone_at = zone_lookup(e.data, e.tz)
+        counted_in = count_zones(e.data, e.tz)
         by_unit = defaultdict(list)
         for log in e.data["reviewLogs"]:
             by_unit[int(log["studyUnitId"])].append(log)
@@ -1371,7 +1414,7 @@ def histories(exports: List[Export]) -> List[Tuple[str, int, List[dict], dict, o
             if uid in merged:
                 continue
             logs.sort(key=history_order)
-            out.append((e.participant, uid, logs, units.get(uid, {}), zone_at))
+            out.append((e.participant, uid, logs, units.get(uid, {}), counted_in))
     return out
 
 
@@ -1748,8 +1791,8 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
     recalls_pred = [r for r in recalls if r.predicted is not None and not r.recomputed]
     recomputed_left_out = sum(1 for r in recalls if r.predicted is not None and r.recomputed)
     # A second look the same day is predicted at 100% by construction and answered minutes later: not a question about
-    # delayed recall. It has its own row in "time since the previous review" and is left out of the calibration and D2, as
-    # the forecast audit leaves it out (an outside audit, 2026-12-27).
+    # delayed recall. It has its own row in "time since the previous review" and is left out of everything else in section 4
+    # and of D2, as the forecast audit leaves it out (an outside audit, 2026-12-27; the tables below still counted it).
     delayed = [r for r in recalls_pred if r.elapsed_days is not None and r.elapsed_days >= 1]
 
     # ---- integrity -------------------------------------------------------------------------------------
@@ -1982,17 +2025,17 @@ def analyze(exports: List[Export], out_dir: str, warnings: List[str], fit: bool 
         return {str(k): dict(n=len(v), observed=sum(1 for r in v if r.success) / len(v),
                              predicted=mean(r.predicted for r in v)) for k, v in agg.items()}
 
-    summary["by_review_number"] = by("review number", lambda r: str(min(r.review_number, 5)) + ("+" if r.review_number >= 5 else ""), recalls_pred)
+    summary["by_review_number"] = by("review number", lambda r: str(min(r.review_number, 5)) + ("+" if r.review_number >= 5 else ""), delayed)
     summary["by_elapsed"] = by("time since the previous review", lambda r: elapsed_bucket(r.elapsed_days), recalls_pred)
-    summary["by_participant"] = by("participant", lambda r: r.participant, recalls_pred)
-    summary["by_important"] = by("Important flag", lambda r: "Important" if r.high_yield else "normal", recalls_pred)
+    summary["by_participant"] = by("participant", lambda r: r.participant, delayed)
+    summary["by_important"] = by("Important flag", lambda r: "Important" if r.high_yield else "normal", delayed)
     summary["by_notes"] = by("notes written (topic size proxy)",
                              lambda r: "none" if r.notes_length <= 0 else ("1–200 chars" if r.notes_length <= 200 else "200+ chars"),
-                             recalls_pred)
-    summary["by_session"] = by("session kind", lambda r: r.session_kind or "not recorded", recalls_pred)
+                             delayed)
+    summary["by_session"] = by("session kind", lambda r: r.session_kind or "not recorded", delayed)
     # Different materials are forgotten at different rates (Sense et al. 2016; across medical disciplines D'Eon 2006),
     # so a per-subject calibration may one day beat a per-learner one. This is where the pilot would show it.
-    summary["by_subject"] = by("subject", lambda r: r.subject or "(no subject)", recalls_pred)
+    summary["by_subject"] = by("subject", lambda r: r.subject or "(no subject)", delayed)
 
     # per-participant scale, as the app computes it: on the published defaults (what D4 compares), and on the personal
     # set when one schedules the learner now (its own evidence since it began, on its own curve). It used to read the

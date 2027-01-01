@@ -1,6 +1,5 @@
 package com.example.ui.library
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -33,6 +32,8 @@ import com.example.data.local.entity.StudyUnitEntity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import kotlinx.coroutines.launch
 
 import com.example.data.repository.MedReviewRepository
@@ -60,7 +61,6 @@ class LibraryViewModel(private val repository: MedReviewRepository) : ViewModel(
     val searchQuery = MutableStateFlow("")
     val showArchived = MutableStateFlow(false)
     
-    // We would need repository.archivedUnits, but let's emulate it or we need to add to repository.
     private val _activeUnits = repository.activeUnits.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
@@ -80,6 +80,10 @@ class LibraryViewModel(private val repository: MedReviewRepository) : ViewModel(
 
     val sortBy = MutableStateFlow(LibrarySort.DUE)
     fun setSort(s: LibrarySort) { sortBy.value = s }
+
+    /** The interface language: titles are sorted in its alphabet. */
+    private val language = MutableStateFlow("en")
+    fun setLanguage(code: String) { language.value = code }
 
     private val baseList = combine(_activeUnits, _archivedUnits, showArchived) { active, archived, show ->
         if (show) archived else active
@@ -101,8 +105,8 @@ class LibraryViewModel(private val repository: MedReviewRepository) : ViewModel(
     val filteredUnits: StateFlow<List<StudyUnitEntity>> = combine(
         indexedList, searchQuery, subjects, systems,
         // The date too: "Due" is judged by it, and a Library left open past midnight kept yesterday's.
-        combine(filter, sortBy, com.example.ui.dayTicks()) { f, s, _ -> f to s }
-    ) { entries, query, subjectList, systemList, (activeFilter, sort) ->
+        combine(filter, sortBy, language, com.example.ui.dayTicks()) { f, s, l, _ -> Triple(f, s, l) }
+    ) { entries, query, subjectList, systemList, (activeFilter, sort, languageCode) ->
         var result = LibrarySearch.search(
             entries, query,
             subjectNames = subjectList.associate { it.id to it.name },
@@ -129,7 +133,7 @@ class LibraryViewModel(private val repository: MedReviewRepository) : ViewModel(
         }
         result = when (sort) {
             LibrarySort.DUE -> result.sortedBy { it.nextReviewAt }
-            LibrarySort.TITLE -> result.sortedBy { it.title.lowercase() }
+            LibrarySort.TITLE -> com.example.ui.i18n.inAlphabeticalOrder(result, languageCode) { it.title }
             // Lapses count only up to MAX_SCORED_LAPSES: lapseCount never decays, so an uncapped term let
             // one bad stretch years ago outrank a topic that is weak right now.
             LibrarySort.WEAKNESS -> result.sortedByDescending {
@@ -142,6 +146,15 @@ class LibraryViewModel(private val repository: MedReviewRepository) : ViewModel(
         // Folding every topic's text for each keystroke is real work on a big library: keep it off the main thread.
         .flowOn(kotlinx.coroutines.Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** The listed topics whose title another listed topic has too: their cards also show what tells them apart. */
+    val sharedTitles: StateFlow<Set<Long>> = filteredUnits
+        .map { listed ->
+            listed.groupBy { com.example.data.text.TopicTitle.normalize(it.title) }.values
+                .filter { it.size > 1 }.flatten().mapTo(HashSet<Long>()) { it.id } as Set<Long>
+        }
+        .flowOn(kotlinx.coroutines.Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     // Every action is a savedWrite: it finishes even if the Library is left at once (a merge of long histories takes a
     // moment), and onComplete always runs and says whether it was written: a failure (a full phone) used to close the
@@ -224,8 +237,10 @@ fun LibraryScreen(
     val showArchived by viewModel.showArchived.collectAsStateWithLifecycle()
     val filter by viewModel.filter.collectAsStateWithLifecycle()
     val sort by viewModel.sortBy.collectAsStateWithLifecycle()
+    val sharedTitles by viewModel.sharedTitles.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
     val strings = com.example.ui.i18n.LocalStrings.current
+    androidx.compose.runtime.LaunchedEffect(strings.languageCode) { viewModel.setLanguage(strings.languageCode) }
     val libContext = androidx.compose.ui.platform.LocalContext.current
     // What follows an action: the notifications and the widget read the share again, and [then] closes the dialog or
     // clears the selection. When it was not written, everything stays as it was, to try again, and the learner is told.
@@ -258,6 +273,10 @@ fun LibraryScreen(
             selectionView = showArchived
         }
     }
+    // Back leaves what is open here first: the selection, then the archive. It used to leave the Library from both.
+    androidx.activity.compose.BackHandler(enabled = selectedIds.isNotEmpty() || showArchived) {
+        if (selectedIds.isNotEmpty()) selectedIds = emptySet() else viewModel.showArchived.value = false
+    }
     // Deleting FROM the archive: the archive toolbar previously offered only Restore, so an archived
     // topic could not be deleted from selection mode at all.
     var showBatchPurgeConfirm by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -271,7 +290,8 @@ fun LibraryScreen(
         // one must be shown and choosable. Filtering by the visible list let a topic selected under an earlier
         // search be absorbed without appearing in the dialog (seen on the Samsung).
         val candidates = viewUnits.filter { it.id in selectedIds }
-        var keepId by remember(selectedIds) {
+        // Saveable like the dialog itself: a rotation put the choice back to the default title.
+        var keepId by androidx.compose.runtime.saveable.rememberSaveable(selectedIds) {
             // Default to the copy with the most reviews — the one the user has invested most in.
             mutableStateOf(candidates.maxByOrNull { it.reviewCount }?.id ?: candidates.firstOrNull()?.id)
         }
@@ -285,7 +305,7 @@ fun LibraryScreen(
                 })
             },
             text = {
-                Column {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(
                         when (strings.languageCode) {
                             "fa" -> "کدام عنوان بماند؟ تاریخچهٔ مرورِ همهٔ نسخه‌ها روی همین مبحث جمع می‌شود؛ هیچ مروری از بین نمی‌رود. عنوان‌های دیگر تا ۳۰ روز در «حذف‌شده‌های اخیر» می‌مانند و می‌توانی آن‌ها را به‌صورت مبحثی تازه برگردانی (تاریخچه روی مبحث باقی‌مانده می‌ماند)."
@@ -300,17 +320,20 @@ fun LibraryScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { keepId = u.id }
+                                .heightIn(min = 48.dp)
+                                // One choice to a screen reader: the title with its state, not a button beside a text.
+                                .selectable(selected = keepId == u.id, role = androidx.compose.ui.semantics.Role.RadioButton) { keepId = u.id }
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RadioButton(selected = keepId == u.id, onClick = { keepId = u.id })
+                            RadioButton(selected = keepId == u.id, onClick = null)
                             Spacer(modifier = Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     u.title,
                                     style = MaterialTheme.typography.bodyLarge.autoDirection(),
-                                    maxLines = 2
+                                    maxLines = 2,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     when (strings.languageCode) {
@@ -373,16 +396,18 @@ fun LibraryScreen(
             onDismissRequest = { showBatchPurgeConfirm = false },
             title = {
                 Text(when (strings.languageCode) {
-                    "fa" -> "حذف مباحث انتخاب‌شده؟"
-                    "de" -> "Ausgewählte Themen löschen?"
-                    else -> "Delete selected topics?"
+                    "fa" -> if (n == 1) "حذف مبحث انتخاب‌شده؟" else "حذف مباحث انتخاب‌شده؟"
+                    "de" -> if (n == 1) "Ausgewähltes Thema löschen?" else "Ausgewählte Themen löschen?"
+                    else -> if (n == 1) "Delete selected topic?" else "Delete selected topics?"
                 })
             },
             text = {
                 Text(when (strings.languageCode) {
                     "fa" -> "${com.example.ui.i18n.PersianDate.faDigits(n)} مبحث به «حذف‌شده‌های اخیر» می‌رود و تا ۳۰ روز قابل بازگردانی است، سپس برای همیشه پاک می‌شود."
-                    "de" -> "$n Themen wandern in \"Kürzlich gelöscht\" und lassen sich 30 Tage lang wiederherstellen, danach werden sie endgültig entfernt."
-                    else -> "$n topics move to Recently deleted. You can restore them for 30 days, after which they are removed for good."
+                    "de" -> if (n == 1) "Das ausgewählte Thema wandert in \"Kürzlich gelöscht\" und lässt sich 30 Tage lang wiederherstellen, danach wird es endgültig entfernt."
+                        else "$n Themen wandern in \"Kürzlich gelöscht\" und lassen sich 30 Tage lang wiederherstellen, danach werden sie endgültig entfernt."
+                    else -> if (n == 1) "The selected topic moves to Recently deleted. You can restore it for 30 days, after which it is removed for good."
+                        else "$n topics move to Recently deleted. You can restore them for 30 days, after which they are removed for good."
                 })
             },
             confirmButton = {
@@ -471,7 +496,8 @@ fun LibraryScreen(
                     actions = {
                         TextButton(
                             onClick = {
-                                selectedIds = units.map { it.id }.toSet()
+                                // Added to what is already selected: a selection can span searches (viewUnits).
+                                selectedIds = selectedIds + units.map { it.id }
                             }
                         ) {
                             Text(
@@ -607,12 +633,12 @@ fun LibraryScreen(
                 .consumeWindowInsets(padding)
                 .imePadding()
         ) {
-            // Exam countdown, consistent with Today/Progress (exam day not counted).
-            val examText = com.example.ui.i18n.ExamCountdown.text(
-                libContext.getSharedPreferences("medreview_settings", android.content.Context.MODE_PRIVATE).getString("exam_name", "") ?: "",
-                libContext.getSharedPreferences("medreview_settings", android.content.Context.MODE_PRIVATE).getLong("exam_date", 0L),
-                strings.languageCode
-            )
+            // Exam countdown, consistent with Today/Progress (exam day not counted), drawn again when the date changes.
+            val today = com.example.ui.rememberStartOfToday()
+            val examText = remember(today, strings.languageCode) {
+                val sp = libContext.getSharedPreferences("medreview_settings", android.content.Context.MODE_PRIVATE)
+                com.example.ui.i18n.ExamCountdown.text(sp.getString("exam_name", "") ?: "", sp.getLong("exam_date", 0L), strings.languageCode)
+            }
             if (examText != null) {
                 Text(
                     text = examText,
@@ -679,8 +705,6 @@ fun LibraryScreen(
                 contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Titles shared by 2+ topics → show the differing detail so they're distinguishable.
-                val dupTitles = units.groupingBy { com.example.data.text.TopicTitle.normalize(it.title) }.eachCount().filterValues { it > 1 }.keys
                 item {
                     Text((if (units.size == 1) strings.itemsCountOne else strings.itemsCount.format(units.size)).let { if (isFarsi) com.example.ui.i18n.PersianDate.faDigits(it) else it }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.height(8.dp))
@@ -801,7 +825,7 @@ fun LibraryScreen(
                             },
                             selected = isSelected,
                             selectable = inSelectionMode,
-                            disambiguator = if (com.example.data.text.TopicTitle.normalize(unit.title) in dupTitles)
+                            disambiguator = if (unit.id in sharedTitles)
                                 (unit.notes?.trim()?.take(40)?.takeIf { it.isNotBlank() }
                                     ?: unit.source?.trim()?.take(40)?.takeIf { it.isNotBlank() }
                                     ?: subjects.find { it.id == unit.subjectId }?.name)
@@ -841,7 +865,8 @@ fun LibraryScreen(
                                 style = MaterialTheme.typography.bodyMedium.autoDirection(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             )
                             TextButton(onClick = {
                                 // Refreshed once the restore is written: called beside it, the share could be read

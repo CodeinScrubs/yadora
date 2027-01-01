@@ -13,13 +13,17 @@ import androidx.compose.ui.text.style.TextDecoration
  * plain text as typed; only the display turns a web address into a link.
  */
 object NoteLinks {
-    private val URL = Regex("""(?i)\b(?:https?://|www\.)[^\s<>"]+""")
+    /**
+     * An address ends at a space and at an invisible mark: no address holds one, and a Persian keyboard or a pasted text
+     * leaves direction marks beside Latin words. Taken into the address, one made a link that looked right and led nowhere.
+     */
+    private val URL = Regex("""(?i)\b(?:https?://|www\.)[^\s<>"\u00A0\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]+""")
 
     /**
      * Punctuation that ends a sentence rather than the address ("see https://x.org/a."), in Persian too: its question
      * mark, guillemets and curly quotes were left in the address (a production review, 2026-10-10).
      */
-    private const val TRAILING = ".,;:!?'\"،؛؟»«”“’‘…)]}"
+    private const val TRAILING = ".,;:!?'\"،؛؟»«”“’‘…)]}\u200C\u200D" // a half-space too: inside an address it may belong to it
 
     data class Found(val range: IntRange, val url: String)
 

@@ -122,6 +122,70 @@ The most conservative rule also misses many planted signals for 80 topics. Keep 
 threshold and all existing safeguards pending prospective testing. Do not interpret any row as the
 percentage of real app users receiving an incorrect model.
 
+## Repeated refits with the real optimizer
+
+The table above tests the statistic alone. `RefitCadenceStudyTest` (1 January 2027) runs the app's own
+`Fsrs6Optimizer.fitAndValidate` at every look the app would take over two simulated years: after 20% more evidence or
+30 days, about 25 to 29 looks per learner. Refused fits count as looks, and the grade-order and never-lengthen rules are
+in force. A learner adds three topics on six days a week and does up to 50 due reviews a day on the intervals the app
+would give, at a 0.90 target. Recall is drawn from a known true memory, so an adopted set is judged by the true recall
+probabilities, not by the ratings. Every learner lives the two years twice on the same random draws, with and without
+the personal model.
+
+The worlds: **defaults**, the published weights describe the learner. **Uneven topics**, the same, but each topic has a
+lasting speed of its own (log-sd 0.5). **Generous**, the defaults' memory, but three forgotten topics in ten are
+reported as Hard. **Moderate**, first studies 40% weaker and slower growth. **Strong**, first studies 60% weaker, much
+slower growth and a steeper curve.
+
+| World | Learners | Model changed within a year, 95% CI | Within two years, 95% CI | Adopted sets worse than the defaults on true recall | Mean gain per later review (nats) |
+|---|---:|---|---|---:|---:|
+| Defaults | 200 | 1.5% [0.5, 4.3] | 1.5% [0.5, 4.3] | 7 of 7 | −0.0042 |
+| Uneven topics | 200 | 0.5% [0.1, 2.8] | 0.5% [0.1, 2.8] | 2 of 2 | −0.0049 |
+| Generous | 200 | 2.5% [1.1, 5.7] | 2.5% [1.1, 5.7] | 5 of 5 | −0.0120 |
+| Moderate | 100 | 4.0% [1.6, 9.8] | 72% [62.5, 79.9] | 3 of 76 | +0.0014 |
+| Strong | 100 | 100% [96.3, 100] | 100% [96.3, 100] | 3 of 196 | +0.0094 |
+
+What a changed model did to the learners who got one, against the same learners without it (points of recall at the end
+of the two years, and reviews done):
+
+| World | Learners changed | Average recall | Weakest tenth of topics | Reviews |
+|---|---:|---|---|---|
+| Defaults | 3 | +0.2 [0.0, +0.4] | +0.1 [+0.1, +0.2] | +0.1% [−3.2, +3.4] |
+| Generous | 5 | +1.2 [−0.1, +2.6] | +2.8 [−2.8, +8.4] | +12.6% [−7.9, +33.0] |
+| Moderate | 72 | +0.5 [+0.4, +0.6] | +0.6 [+0.5, +0.7] | +2.2% [+1.7, +2.7] |
+| Strong | 100 | +0.4 [+0.4, +0.5] | −1.3 [−1.9, −0.7] | +2.3% [+1.9, +2.6] |
+
+What it shows:
+
+- With 25 looks, a learner the defaults describe had their model changed wrongly in 3 cases of 200, all in the first
+  year (median day 104).
+- Every wrong change shortened intervals (x0.80 to x0.91 on average), because the app refuses a set that lengthens
+  them. Its cost is extra reviews, not forgotten topics.
+- A lasting speed per topic did not raise the rate. In the table above the two forecasts err in opposite directions
+  topic by topic, by construction. Fits on one learner's history did not behave like that: one topic's held-out
+  differences barely move together (design effect about 1, `Fsrs6OptimizerGateTest`).
+- The two rules do most of the work for generous raters: in 155 of 200, at least one fit predicted their RATINGS
+  better and was refused for lengthening their intervals or breaking the grade order.
+- The price of the strict bar is delay. Moderate departures wait about a year and a half for a gain of half a point.
+- For strong departures the personal set raised the average but lowered the weakest tenth. The likely reason: without
+  it, the single calibration number shortens every interval, more than the average topic needs, and that protects the
+  weak ones.
+
+Keep the threshold and both rules. A laxer bar would reach moderate learners sooner for about half a point, and would
+change more models wrongly.
+
+Limits: the true memory has FSRS-6's own shape, the calibration is refreshed weekly (the app does it at every session),
+nobody takes days off, and there is one target and one workload. This is not evidence about real learners, and it does
+not replace the prospective validation below. Reproduce it with `YADORA_STUDY=all` (about an hour on four threads):
+
+```
+YADORA_STUDY=all ./gradlew :app:testDebugUnitTest --tests "com.example.domain.srs.RefitCadenceStudyTest"
+```
+
+A short version (10 learners, one year) runs with the ordinary unit tests.
+
+### What still has to be validated on real histories
+
 For validation, run the actual optimizer offline on consented chronological prefixes, including rejected
 fits. Freeze each candidate before the next block. Record the reason for every acceptance or refusal,
 compare predictions prospectively and keep a separate later block for durability. Compare policies on

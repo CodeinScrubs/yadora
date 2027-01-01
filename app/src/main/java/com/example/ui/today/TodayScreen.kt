@@ -2,7 +2,6 @@ package com.example.ui.today
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.foundation.layout.*
@@ -14,9 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.core.graphics.toColorInt
@@ -29,21 +26,15 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
-import android.Manifest
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.launch
 import com.example.data.local.entity.StudyUnitEntity
 import com.example.data.repository.MedReviewRepository
 import com.example.ui.i18n.stateLabel
@@ -210,7 +201,7 @@ private fun UpcomingScheduleDialog(
                     byDay.forEach { (day, topics) ->
                         item {
                             Text(
-                                text = com.example.ui.i18n.AppDate.weekdayDate(useJalali, day, languageCode == "fa"),
+                                text = com.example.ui.i18n.AppDate.weekdayDate(useJalali, day, languageCode),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
@@ -223,7 +214,10 @@ private fun UpcomingScheduleDialog(
                                     Box(modifier = Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.tertiary))
                                     Spacer(Modifier.width(6.dp))
                                 }
-                                Text(t.title, style = MaterialTheme.typography.bodyMedium.autoDirection(), maxLines = 1)
+                                Text(
+                                    t.title, style = MaterialTheme.typography.bodyMedium.autoDirection(), maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
@@ -307,9 +301,9 @@ fun TodayScreen(
     val doneToday by viewModel.reviewsDoneToday.collectAsStateWithLifecycle()
     // Nothing is drawn from the lists until the library and today's count have been read: on a cold start the empty
     // first values drew "Finished for today" for a moment, and a share that ignored the reviews already done (a
-    // production review, 2026-10-10).
+    // production review, 2026-10-10). The library's size too: a first run drew it before the welcome (2027-01-01).
     val libraryLoaded by viewModel.libraryLoaded.collectAsStateWithLifecycle()
-    val ready = libraryLoaded && doneToday >= 0
+    val ready = libraryLoaded && doneToday >= 0 && libraryCount >= 0
     val plan = remember(due, doneToday, dailyLimit) {
         DailyPlan.plan(due, doneToday, dailyLimit, System.currentTimeMillis())
     }
@@ -390,105 +384,6 @@ fun TodayScreen(
                     modifier = Modifier.padding(start = 16.dp, top = 2.dp)
                 )
             }
-            // One calm hero card: greeting, what's on the plate, and the single primary action.
-            run {
-                // When nothing is planned, the calm cards below cover it — don't double up here.
-                if (displayDue == 0 || !ready) return@run
-                val planned = plan.queue
-                val highYieldCount = planned.count { it.highYield }
-                val weakCount = planned.count { it.state == "NeedsRelearn" || it.state == "Learning" }
-                val newCount = plan.firstRatings.size
-                val isFa = strings.languageCode == "fa"
-                fun n(v: Int) = if (isFa) com.example.ui.i18n.PersianDate.faDigits(v) else v.toString()
-                val hour = java.util.Calendar.getInstance().apply { timeInMillis = now }.get(java.util.Calendar.HOUR_OF_DAY)
-                val greeting = when {
-                    hour < 12 -> if (isFa) "صبح بخیر" else if (strings.languageCode == "de") "Guten Morgen" else "Good morning"
-                    hour < 18 -> if (isFa) "بعدازظهر بخیر" else if (strings.languageCode == "de") "Guten Tag" else "Good afternoon"
-                    else -> if (isFa) "عصر بخیر" else if (strings.languageCode == "de") "Guten Abend" else "Good evening"
-                }
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
-                        Text(greeting, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = if (isFa) "${n(displayDue)} مورد برای امروز" else if (strings.languageCode == "de") "$displayDue ${if (displayDue == 1) "Thema" else "Themen"} für heute" else "$displayDue ${if (displayDue == 1) "topic" else "topics"} for today",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        // What the count is made of: new studies waiting for their first rating are
-                        // quick and never held back; reviews are the real work.
-                        val parts = buildList {
-                            if (newCount > 0) add(if (isFa) "${n(newCount)} مطالعهٔ جدید برای ثبت" else if (strings.languageCode == "de") "$newCount neu zu erfassen" else "$newCount new to log")
-                            if (plan.reviews.isNotEmpty()) add(if (isFa) "${n(plan.reviews.size)} مرور" else if (strings.languageCode == "de") "${plan.reviews.size} ${if (plan.reviews.size == 1) "Wiederholung" else "Wiederholungen"}" else "${plan.reviews.size} ${if (plan.reviews.size == 1) "review" else "reviews"}")
-                            if (highYieldCount > 0) add(if (isFa) "${n(highYieldCount)} مهم" else if (strings.languageCode == "de") "$highYieldCount wichtig" else "$highYieldCount important")
-                            if (weakCount > 0) add(if (isFa) "${n(weakCount)} ضعیف" else if (strings.languageCode == "de") "$weakCount schwach" else "$weakCount weak")
-                        }
-                        if (parts.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = parts.joinToString(" · "),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (plan.heldBack > 0) {
-                            // Transparency: the daily limit is managing the load, not hiding it — the most urgent
-                            // reviews are today's share, and the rest stay listed below its line.
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = if (isFa) "${n(plan.heldBack)} مرور دیگر زیر خط سهم امروز، فوری‌ترین اول؛ برای وقتی که وقت داری. سقف روزانه بقیهٔ روز را برای مطالب جدید نگه می‌دارد."
-                                    else if (strings.languageCode == "de") "${plan.heldBack} weitere unter der Linie des heutigen Anteils, die dringendsten zuerst: für freie Zeit. Dein Tageslimit hält den Rest des Tages für neuen Stoff frei."
-                                    else "${plan.heldBack} more below the line of today's share, most urgent first: for when you have time. Your daily limit keeps the rest of the day for new material.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        // No "Start review" button (the owner's decision, 2026-10-09): the learner picks a topic below,
-                        // studies it however they like and rates it; Yadora is not a flashcard session.
-                    }
-                }
-            }
-
-            // Today's limit is used up while reviews are still due. Said plainly; the rest stay listed below, a tap away:
-            // the limit protects the learner's day, it must never stand between them and a review they want.
-            if (plan.limitReached) {
-                val isFa = strings.languageCode == "fa"
-                fun n(v: Int) = if (isFa) com.example.ui.i18n.PersianDate.faDigits(v) else v.toString()
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
-                        Text(
-                            text = if (isFa) "سهم امروز انجام شد" else if (strings.languageCode == "de") "Tagesziel erreicht" else "Today's reviews are done",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = if (isFa) "امروز ${n(plan.doneToday)} مرور انجام دادی و به سقف روزانه‌ات رسیدی. ${n(plan.heldBack)} مرور دیگر پایین‌تر است، فوری‌ترین اول: تا فردا صبر می‌کنند، یا اگر وقت داری سراغشان برو."
-                                else if (strings.languageCode == "de") "Du hast heute ${if (plan.doneToday == 1) "1 Wiederholung" else "${plan.doneToday} Wiederholungen"} gemacht und dein Tageslimit erreicht. ${plan.heldBack} ${if (plan.heldBack == 1) "weitere steht" else "weitere stehen"} unten, die dringendsten zuerst: Sie können bis morgen warten, oder du nimmst sie dir vor, wenn du Zeit hast."
-                                else "You did ${if (plan.doneToday == 1) "1 review" else "${plan.doneToday} reviews"} today and reached your daily limit. ${plan.heldBack} more ${if (plan.heldBack == 1) "is" else "are"} below, most urgent first: they can wait until tomorrow, or take them if you have time.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-            
             // Automatic backup, suggested once there is a real history to lose (AutoBackup.shouldNudge).
             val nudgeContext = androidx.compose.ui.platform.LocalContext.current
             var nudgeTick by remember { mutableIntStateOf(0) }
@@ -510,6 +405,99 @@ fun TodayScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (!ready) return@LazyColumn
+                // One calm hero card: greeting, what's on the plate, and what it is made of.
+                // In the list, not above it: pinned, it left no room for the topics on a phone held sideways or at a large font.
+                // When nothing is planned, the calm cards below cover it — don't double up here.
+                if (displayDue > 0) item(key = "summary") {
+                    val planned = plan.queue
+                    val highYieldCount = planned.count { it.highYield }
+                    val weakCount = planned.count { it.state == "NeedsRelearn" || it.state == "Learning" }
+                    val newCount = plan.firstRatings.size
+                    val isFa = strings.languageCode == "fa"
+                    fun n(v: Int) = if (isFa) com.example.ui.i18n.PersianDate.faDigits(v) else v.toString()
+                    val hour = java.util.Calendar.getInstance().apply { timeInMillis = now }.get(java.util.Calendar.HOUR_OF_DAY)
+                    val greeting = when {
+                        hour < 12 -> if (isFa) "صبح بخیر" else if (strings.languageCode == "de") "Guten Morgen" else "Good morning"
+                        hour < 18 -> if (isFa) "بعدازظهر بخیر" else if (strings.languageCode == "de") "Guten Tag" else "Good afternoon"
+                        else -> if (isFa) "عصر بخیر" else if (strings.languageCode == "de") "Guten Abend" else "Good evening"
+                    }
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(24.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
+                            Text(greeting, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = if (isFa) "${n(displayDue)} مورد برای امروز" else if (strings.languageCode == "de") "$displayDue ${if (displayDue == 1) "Thema" else "Themen"} für heute" else "$displayDue ${if (displayDue == 1) "topic" else "topics"} for today",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            // What the count is made of: new studies waiting for their first rating are
+                            // quick and never held back; reviews are the real work.
+                            val parts = buildList {
+                                if (newCount > 0) add(if (isFa) "${n(newCount)} مطالعهٔ جدید برای ثبت" else if (strings.languageCode == "de") "$newCount neu zu erfassen" else "$newCount new to log")
+                                if (plan.reviews.isNotEmpty()) add(if (isFa) "${n(plan.reviews.size)} مرور" else if (strings.languageCode == "de") "${plan.reviews.size} ${if (plan.reviews.size == 1) "Wiederholung" else "Wiederholungen"}" else "${plan.reviews.size} ${if (plan.reviews.size == 1) "review" else "reviews"}")
+                                if (highYieldCount > 0) add(if (isFa) "${n(highYieldCount)} مهم" else if (strings.languageCode == "de") "$highYieldCount wichtig" else "$highYieldCount important")
+                                if (weakCount > 0) add(if (isFa) "${n(weakCount)} ضعیف" else if (strings.languageCode == "de") "$weakCount schwach" else "$weakCount weak")
+                            }
+                            if (parts.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = parts.joinToString(" · "),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (plan.heldBack > 0) {
+                                // Transparency: the daily limit is managing the load, not hiding it — the most urgent
+                                // reviews are today's share, and the rest stay listed below its line.
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = if (isFa) "${n(plan.heldBack)} مرور دیگر زیر خط سهم امروز، فوری‌ترین اول؛ برای وقتی که وقت داری. سقف روزانه بقیهٔ روز را برای مطالب جدید نگه می‌دارد."
+                                        else if (strings.languageCode == "de") "${plan.heldBack} weitere unter der Linie des heutigen Anteils, die dringendsten zuerst: für freie Zeit. Dein Tageslimit hält den Rest des Tages für neuen Stoff frei."
+                                        else "${plan.heldBack} more below the line of today's share, most urgent first: for when you have time. Your daily limit keeps the rest of the day for new material.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            // No "Start review" button (the owner's decision, 2026-10-09): the learner picks a topic below,
+                            // studies it however they like and rates it; Yadora is not a flashcard session.
+                        }
+                    }
+                }
+                // Today's limit is used up while reviews are still due. Said plainly; the rest stay listed below, a tap away:
+                // the limit protects the learner's day, it must never stand between them and a review they want.
+                if (plan.limitReached) item(key = "limit") {
+                    val isFa = strings.languageCode == "fa"
+                    fun n(v: Int) = if (isFa) com.example.ui.i18n.PersianDate.faDigits(v) else v.toString()
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(24.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
+                            Text(
+                                text = if (isFa) "سهم امروز انجام شد" else if (strings.languageCode == "de") "Tagesziel erreicht" else "Today's reviews are done",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = if (isFa) "امروز ${n(plan.doneToday)} مرور انجام دادی و به سقف روزانه‌ات رسیدی. ${n(plan.heldBack)} مرور دیگر پایین‌تر است، فوری‌ترین اول: تا فردا صبر می‌کنند، یا اگر وقت داری سراغشان برو."
+                                    else if (strings.languageCode == "de") "Du hast heute ${if (plan.doneToday == 1) "1 Wiederholung" else "${plan.doneToday} Wiederholungen"} gemacht und dein Tageslimit erreicht. ${plan.heldBack} ${if (plan.heldBack == 1) "weitere steht" else "weitere stehen"} unten, die dringendsten zuerst: Sie können bis morgen warten, oder du nimmst sie dir vor, wenn du Zeit hast."
+                                    else "You did ${if (plan.doneToday == 1) "1 review" else "${plan.doneToday} reviews"} today and reached your daily limit. ${plan.heldBack} more ${if (plan.heldBack == 1) "is" else "are"} below, most urgent first: they can wait until tomorrow, or take them if you have time.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
                 if (showBackupNudge) {
                     item {
                         Card(
@@ -627,7 +615,7 @@ fun TodayScreen(
                                     val nextDue = upcoming.firstOrNull()
                                     Text(
                                         text = if (nextDue == null) (when (strings.languageCode) { "fa" -> "فعلاً چیزی در برنامه نیست."; "de" -> "Noch nichts geplant."; else -> "Nothing scheduled yet." })
-                                               else (when (strings.languageCode) { "fa" -> "مرور بعدی: "; "de" -> "Nächste: "; else -> "Next: " }) + com.example.ui.i18n.AppDate.weekdayDate(useJalali, nextDue.nextReviewAt, strings.languageCode == "fa"),
+                                               else (when (strings.languageCode) { "fa" -> "مرور بعدی: "; "de" -> "Nächste: "; else -> "Next: " }) + com.example.ui.i18n.AppDate.weekdayDate(useJalali, nextDue.nextReviewAt, strings.languageCode),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -783,10 +771,14 @@ fun StudyUnitCard(
             .fillMaxWidth()
             .combinedClickable(
                 onClick = onClick,
-                onLongClick = {
-                    // Gentle tick, not the heavy long-press buzz — this is a light "selected", not an alert.
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onLongClick?.invoke()
+                onLongClickLabel = if (onLongClick == null) null else when (strings.languageCode) { "fa" -> "انتخاب"; "de" -> "Auswählen"; else -> "Select" },
+                // None where a long press does nothing (Today): it ticked there, and a screen reader offered it.
+                onLongClick = onLongClick?.let { act ->
+                    {
+                        // Gentle tick, not the heavy long-press buzz — this is a light "selected", not an alert.
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        act()
+                    }
                 }
             )
             // In selection mode this card IS a checkbox. Without saying so, "selected" exists only
@@ -927,7 +919,7 @@ fun StudyUnitCard(
                 // Date only — the schedule is day-granularity, so a clock time would claim a precision
                 // the scheduler doesn't have. Calendar (Jalali/Gregorian) follows the user preference.
                 val nextReviewText = if (unit.nextReviewAt < now) strings.dueNow
-                    else com.example.ui.i18n.AppDate.date(com.example.ui.i18n.LocalUseJalali.current, unit.nextReviewAt, strings.languageCode == "fa")
+                    else com.example.ui.i18n.AppDate.date(com.example.ui.i18n.LocalUseJalali.current, unit.nextReviewAt, strings.languageCode)
                 
                 Text(
                     text = strings.nextReview.format(nextReviewText),

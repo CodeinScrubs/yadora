@@ -435,17 +435,19 @@ class BackupRoundTripTest {
         }
     }
 
+    /** A damaged setting costs that setting, never the library behind it, and never turns into another value (2^32 + 30 is not 30). */
     @Test
-    fun `invalid integer preferences cannot replace the current library`() = runBlocking {
+    fun `an invalid integer preference goes to its default and the library still restores`() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<MedReviewApplication>()
         val (id, good) = oneTopicLibrary(app)
         val before = app.database.studyUnitDao().getUnitById(id)
+        val prefs = app.getSharedPreferences("medreview_settings", android.content.Context.MODE_PRIVATE)
         for ((key, value) in listOf("exam_date" to 123.5, "reminder_minute" to 4294967326L, "reminder_hour" to "12")) {
-            val bad = org.json.JSONObject(good)
-            bad.getJSONObject("settings").put(key, value)
-            bad.getJSONArray("studyUnits").getJSONObject(0).put("title", "Invalid")
-            assertTrue(runCatching { BackupManager.restoreFromJson(app, bad.toString()) }.exceptionOrNull() is IllegalArgumentException)
+            val damaged = org.json.JSONObject(good)
+            damaged.getJSONObject("settings").put(key, value)
+            assertEquals(1, BackupManager.restoreFromJson(app, damaged.toString()))
             assertEquals(before, app.database.studyUnitDao().getUnitById(id))
+            assertEquals(key, if (key == "reminder_minute") 59 else null, prefs.all[key])
         }
     }
 

@@ -165,6 +165,19 @@ class ForecastAuditTest(unittest.TestCase):
         self.assertTrue(all(g["gap"] is None or g["gap"]["gap_ci"] is None for g in summary["groups"]))
         self.assertIsNone(fa.metrics([rows[0]])["gap"])
 
+    def test_the_report_keeps_every_learner_in_one_table(self):
+        """A paragraph was printed after each row, which ended the table after the first learner (2027-01-01)."""
+        summary, rows = fa.audit([export(participant="A"), export(participant="B"), export(participant="C", events=[])])
+        with tempfile.TemporaryDirectory() as out:
+            fa.write(summary, rows, out)
+            with open(os.path.join(out, "report.md"), encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        for header in ("| Learner | Reviews |", "| Learner | Paired reviews |"):
+            start = next(i for i, line in enumerate(lines) if line.startswith(header))
+            self.assertEqual(["A", "B", "C"], [line.split("|")[1].strip() for line in lines[start + 2:start + 5]], header)
+            self.assertEqual("", lines[start + 5])
+        self.assertEqual(3, sum(line.startswith("Excluded for ") for line in lines))
+
     def test_extreme_probabilities_have_finite_scores_and_inputs_are_unchanged(self):
         # Certainty from the model can only be 1 (its lowest stability still leaves a chance); a score of 0 is checked below.
         for p in [fa.analyze.ym.Fsrs6().retrievability(3, 1e-300), 1]:

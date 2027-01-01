@@ -33,7 +33,8 @@ import kotlin.math.sqrt
  * chunks, each of the last four is predicted by a model fitted only on the reviews before it ([FOLDS]),
  * and per-review log loss is compared pairwise over all four. It must be better with a one-sided z of at
  * least [ACCEPT_Z]. Only then is the model refitted on everything, and it is returned only if it also keeps the
- * first rating's grades in order ([keepsGradeOrder]) and does not lengthen this learner's intervals ([lengthening]).
+ * first rating's grades in order ([keepsGradeOrder]) and does not lengthen this learner's intervals on average
+ * ([lengthening]).
  * Better-on-average-by-chance is not good enough to move every future interval.
  *
  * MEASURED, not assumed (`Fsrs6OptimizerGateTest`, simulated learners reviewed on the default schedule):
@@ -43,6 +44,10 @@ import kotlin.math.sqrt
  * predictions differ too little to be worth the risk. A STRONG departure (first studies 60% weaker, much
  * slower growth, a steeper curve) was adopted 9 times in 10 at 700 topics (about 9,000 reviews) and not
  * yet at 300. Before the pretrain and the folds it was found about half the time.
+ *
+ * Over two simulated years of REPEATED refits (`RefitCadenceStudyTest`, docs/SENSITIVITY.md, 2027-01-01), 3 of 200
+ * learners the defaults describe had their model changed (1.5%, 95% interval 0.5 to 4.3%), always to shorter
+ * intervals; all 100 strong departures were found within a year, and 72 of 100 moderate ones within two.
  */
 object Fsrs6Optimizer {
 
@@ -95,7 +100,7 @@ object Fsrs6Optimizer {
      * about a fifth on average. `Fsrs6OptimizerTest` keeps that case.
      *
      * The baseline is the published defaults, not the defaults times this learner's calibration, so an adopted set can
-     * schedule longer than the calibrated intervals it replaces, never longer than the defaults (an outside audit,
+     * schedule longer than the calibrated intervals it replaces, never longer than the defaults on average (an outside audit,
      * 2026-10-03: a calibration of x0.51 gave way to a set at x0.70). On purpose: one calibration number cannot bend
      * the curve, so for a learner whose forgetting is steeper it over-shortens, often to its x0.5 floor, and the set that
      * models the curve predicts better. Measured (`Fsrs6OptimizerGateTest`), a calibrated baseline would have refused
@@ -169,9 +174,13 @@ object Fsrs6Optimizer {
         }
     }
 
-    /** A review log as the optimizer needs it, in saved order. */
-    /** [storedElapsedDays]: the day count the review was scheduled with when a replay may reuse it (MedScheduler.storedModelDays). */
-    /** [policyVersion]: the policy the review was scheduled under, which decides its same-day rule ([History.floorHard]). */
+    /**
+     * A review log as the optimizer needs it, in saved order.
+     *
+     * @param storedElapsedDays the day count the review was scheduled with when a replay may reuse it
+     *   ([MedScheduler.storedModelDays]).
+     * @param policyVersion the policy the review was scheduled under, which decides its same-day rule ([History.floorHard]).
+     */
     data class Event(val reviewedAt: Long, val memoryRating: String, val logType: String,
         val storedElapsedDays: Double? = null, val validationOrder: Long = reviewedAt, val policyVersion: String = "")
 

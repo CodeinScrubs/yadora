@@ -34,18 +34,17 @@ object DayBounds {
  * are left out: their first rating belongs on the day they were studied.
  */
 object ReviewAhead {
-    /** Topics per review-ahead session. The learner can start another. */
+    /** How many topics [order] returns unless the caller says otherwise; Today's "Next up" list asks for its own number. */
     const val SESSION_SIZE = 20
 
     /**
      * Can [unit] be reviewed ahead? Rated, active, not due today (today's plan owns those), and not deferred
-     * by the learner: "Not today" and "Spread out" are the learner's own choice, and offering that topic
+     * by the learner: "Not today" is the learner's own choice, and offering that topic
      * again the same evening (first, even: a deferred topic is overdue on the model's clock) contradicted it.
      * Nor a topic already reviewed (or first rated) today: its recall is near 100%, so reviewing it again buys
-     * almost nothing, and FSRS-6 scores a same-day review on its short-term branch, where "Hard" cuts stability
-     * by more than half (100 days to 45; py-fsrs 6.3.2 floors that, the pinned 6.3.1 does not). With a small
-     * library, weakest-first still reached those topics once the rest ran out.
-     * Today shows the button only when some topic passes, so the session is never empty.
+     * almost nothing (until POLICY YADORA-9 a "Hard" on such a second look even cut stability by more than half). With a
+     * small library, weakest-first still reached those topics once the rest ran out.
+     * Today shows its "Next up" list only when some topic passes, so the list is never an empty heading.
      */
     fun isCandidate(unit: StudyUnitEntity, endOfToday: Long): Boolean =
         unit.reviewCount > 0 && unit.deletedAt == null && !unit.archived && unit.deferredUntil == null &&
@@ -74,12 +73,12 @@ object ReviewAhead {
 }
 
 /**
- * TODAY'S PLAN: which due topics today's session offers.
+ * TODAY'S PLAN: which due topics are today's share, the top of Today's list. The rest stay listed below its line.
  *
  * The daily limit is a limit per DAY. It used to be applied per session: the queue took the top N due
  * topics, so finishing N and starting again loaded the next N, while Today said the rest were "held for
  * later by your daily limit". Now the reviews already done today count against it, and once it is used
- * up Today says so and offers "review more anyway" instead of quietly serving more.
+ * up Today says so and points down the list (since 2026-10-09 there are no sessions, and no "review more anyway").
  *
  * FIRST RATINGS ARE NEVER HELD BACK. A topic that has never been rated is waiting for the learner to log
  * a study that already happened, and its schedule is counted from the moment it is rated. Holding it
@@ -95,12 +94,12 @@ object DailyPlan {
         val firstRatings: List<StudyUnitEntity>,
         /** Due reviews that fit in what is left of today's limit, most urgent first. */
         val reviews: List<StudyUnitEntity>,
-        /** Due reviews today's limit holds for later. */
+        /** Due reviews beyond today's limit: on Today they stay listed below the share's line. */
         val heldBack: Int,
         /** Reviews already done today (first ratings excluded), which the limit counts. */
         val doneToday: Int,
     ) {
-        /** The session order: first ratings, then reviews. */
+        /** The share's order: first ratings, then reviews. */
         val queue: List<StudyUnitEntity> get() = firstRatings + reviews
         val size: Int get() = firstRatings.size + reviews.size
 
@@ -136,7 +135,7 @@ object DailyPlan {
     /**
      * @param due every active topic due by the end of today.
      * @param reviewsDoneToday reviews (not first ratings) already committed today.
-     * @param ignoreLimit the learner chose "review more anyway": every due review is offered.
+     * @param ignoreLimit every due review is offered ("review more anyway", a button until 2026-10-09).
      */
     fun plan(
         due: List<StudyUnitEntity>,

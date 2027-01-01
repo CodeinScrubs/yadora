@@ -5,6 +5,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -107,15 +108,19 @@ class AddUnitViewModel(val repository: MedReviewRepository) : ViewModel() {
 
     fun saveSubject(name: String, colorHex: String?, onError: () -> Unit = {}, onSaved: (Long) -> Unit = {}) {
         viewModelScope.launch {
-            // Reuse an existing subject with the same (normalized) name instead of creating a duplicate.
-            val existing = subjects.value.firstOrNull { it.name.trim().equals(name.trim(), ignoreCase = true) }
+            // Reuse an existing subject with the same name instead of creating a duplicate. "Same" as titles are compared
+            // (TopicTitle): a Persian name typed on an Arabic keyboard made a second, identical-looking subject, and a
+            // subject can be neither merged nor deleted (found 2027-01-01).
+            val key = com.example.data.text.TopicTitle.normalize(name)
+            val existing = subjects.value.firstOrNull { com.example.data.text.TopicTitle.normalize(it.name) == key }
             val id = existing?.id ?: savedWrite("adding a subject") { repository.insertSubject(name.trim(), colorHex) }.getOrNull()
             if (id != null) onSaved(id) else onError()
         }
     }
 
-    /** [onSaved] receives the new topic's id when one was inserted, null after an edit. */
     /**
+     * [onSaved] receives the new topic's id when one was inserted, null after an edit.
+     *
      * [loadedStudiedAt] and [loadedNextReviewAt]: the dates the form was filled with (TopicEdit compares the form with
      * them). [existingUnit] cannot stand in for them: the screen re-reads the row each time it comes back (from a review
      * opened on top of it, or after process death), and against that fresher row an untouched date looked edited, so Save
@@ -456,7 +461,7 @@ fun AddUnitScreen(
     val reminderContext = androidx.compose.ui.platform.LocalContext.current
     // Dates honor the user's calendar preference (Jalali/Gregorian), independent of UI language.
     val useJalali = com.example.ui.i18n.LocalUseJalali.current
-    val fmtDate: (Long) -> String = { m -> com.example.ui.i18n.AppDate.date(useJalali, m, strings.languageCode == "fa") }
+    val fmtDate: (Long) -> String = { m -> com.example.ui.i18n.AppDate.date(useJalali, m, strings.languageCode) }
 
     // The form stays as it is, so nothing typed is lost; a button that only woke up again said nothing about it.
     fun saveFailed() {
@@ -474,7 +479,8 @@ fun AddUnitScreen(
 
     // One save path for every button: the top bar's Save, "Save and rate now" for a new topic, and "Save and review
     // now" for an existing one. Saving first means a review never leaves an edit behind unsaved.
-    fun save(rateNow: Boolean, reviewNow: Boolean = false) {
+    // [createAnyway]: an archived topic has this title, and the learner chose a new one all the same.
+    fun save(rateNow: Boolean, reviewNow: Boolean = false, createAnyway: Boolean = false) {
         if (saving) return
         // Past this size SQLite could not hand the row back, and every screen that lists topics would crash on it.
         if (listOf(title, recallPrompt, keyPointsText, notes, sourceLink).sumOf(com.example.data.BackupInput::utf8Size) >
@@ -498,6 +504,7 @@ fun AddUnitScreen(
         // The recall prompt was too, until it returned as an optional field.
         viewModel.saveUnit(title, selectedSubjectId, null, "Topic", recallPrompt.trim(), com.example.domain.srs.KeyPoints.normalize(keyPointsText), notes, sourceLink, highYield, studiedAt, nextReviewAt,
             loadedStudiedAt = loadedStudiedAt, loadedNextReviewAt = loadedNextReviewAt,
+            skipArchivedDuplicateCheck = createAnyway,
             onSaved = { newId ->
                 com.example.notifications.NotificationScheduler.scheduleDailyReminder(reminderContext)
                 com.example.notifications.TodayRefresh.afterChange(reminderContext, changedTopic = unitId) // new topic changes today's count
@@ -555,11 +562,19 @@ fun AddUnitScreen(
             AlertDialog(
                 onDismissRequest = { archivedDuplicate = null },
                 title = { Text(when (strings.languageCode) { "fa" -> "در بایگانی موجود است"; "de" -> "Im Archiv vorhanden"; else -> "Already in your archive" }) },
-                text = { Text(when (strings.languageCode) {
-                    "fa" -> "«${arch.title}» در بایگانی‌ات هست. بازگرداندنش تمام تاریخچهٔ مرور را حفظ می‌کند."
-                    "de" -> "„${arch.title}“ liegt in deinem Archiv. Wiederherstellen behält den gesamten Wiederholungsverlauf."
-                    else -> "\"${arch.title}\" is in your archive. Restoring it keeps its whole review history."
-                }) },
+                text = {
+                    // Restoring brings back the archived topic as it was; what was typed here is not added to it. Said
+                    // before the choice, not discovered after it (found 2027-01-01).
+                    val typed = listOf(recallPrompt, notes, sourceLink).any { it.isNotBlank() }
+                    Text(when (strings.languageCode) {
+                        "fa" -> "«${arch.title}» در بایگانی‌ات هست. بازگرداندنش تمام تاریخچهٔ مرور را حفظ می‌کند." +
+                            if (typed) " یادداشت و توضیحی که اینجا نوشتی به آن اضافه نمی‌شود." else ""
+                        "de" -> "„${arch.title}“ liegt in deinem Archiv. Wiederherstellen behält den gesamten Wiederholungsverlauf." +
+                            if (typed) " Was du hier eingetragen hast, wird nicht übernommen." else ""
+                        else -> "\"${arch.title}\" is in your archive. Restoring it keeps its whole review history." +
+                            if (typed) " What you typed here is not added to it." else ""
+                    })
+                },
                 confirmButton = {
                     TextButton(onClick = {
                         viewModel.restoreArchived(arch.id, onError = { saveFailed() }) {
@@ -574,17 +589,8 @@ fun AddUnitScreen(
                         // Same title but genuinely different topic (e.g. another subject): the archived
                         // match is only an OFFER — creating a new topic must never be blocked by it.
                         TextButton(onClick = {
-                            if (saving) return@TextButton // one save at a time, as the other buttons here
                             archivedDuplicate = null
-                            saving = true
-                            viewModel.saveUnit(title, selectedSubjectId, null, "Topic", recallPrompt.trim(), com.example.domain.srs.KeyPoints.normalize(keyPointsText), notes, sourceLink, highYield, studiedAt, nextReviewAt,
-                                onSaved = { newId ->
-                                    com.example.notifications.NotificationScheduler.scheduleDailyReminder(reminderContext)
-                                    com.example.notifications.TodayRefresh.afterChange(reminderContext)
-                                    if (rateNowAfterSave && newId != null) onRateNow(newId) else onBack()
-                                },
-                                onError = { saveFailed() },
-                                skipArchivedDuplicateCheck = true)
+                            save(rateNow = rateNowAfterSave, createAnyway = true)
                         }) { Text(when (strings.languageCode) { "fa" -> "ایجاد مبحث جدید"; "de" -> "Neu anlegen"; else -> "Create new" }) }
                         TextButton(onClick = { archivedDuplicate = null }) { Text(strings.cancel) }
                     }
@@ -781,7 +787,9 @@ fun AddUnitScreen(
                             showSubjectDropdown = false 
                         }
                     )
-                    subjects.forEach { subject ->
+                    remember(subjects, strings.languageCode) {
+                        com.example.ui.i18n.inAlphabeticalOrder(subjects, strings.languageCode) { it.name }
+                    }.forEach { subject ->
                         DropdownMenuItem(
                             text = { Text(subject.name) },
                             onClick = { 
@@ -978,13 +986,16 @@ fun AddUnitScreen(
             }
             
             Spacer(modifier = Modifier.height(24.dp))
+            // One control: a screen reader reads the label with the state, and a tap on the words works too.
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .toggleable(value = highYield, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = { highYield = it }),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(strings.highYieldTopic, style = MaterialTheme.typography.titleMedium)
-                Switch(checked = highYield, onCheckedChange = { highYield = it })
+                Text(strings.highYieldTopic, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(end = 12.dp))
+                Switch(checked = highYield, onCheckedChange = null)
             }
             
             viewModel.existingUnit?.let { unit ->
@@ -1056,7 +1067,7 @@ fun AddUnitScreen(
                 Spacer(modifier = Modifier.height(32.dp))
                 Text(strings.reviewLogs, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    text = if (strings.languageCode == "fa") "برای اصلاح ارزیابی، روی یک مورد بزن." else if (strings.languageCode == "de") "Tippe auf einen Eintrag, um die Bewertung zu korrigieren." else "Tap an entry to correct its rating.",
+                    text = if (strings.languageCode == "fa") "برای اصلاح ارزیابی یا روز آن، روی یک مورد بزن." else if (strings.languageCode == "de") "Tippe auf einen Eintrag, um Bewertung oder Tag zu korrigieren." else "Tap an entry to correct its rating or its day.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1075,10 +1086,11 @@ fun AddUnitScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = com.example.ui.i18n.AppDate.dateTime(useJalali, log.reviewedAt, strings.languageCode == "fa"),
+                                    text = com.example.ui.i18n.AppDate.dateTime(useJalali, log.reviewedAt, strings.languageCode),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
                                 )
                                 val logRating = when (log.memoryRating) {
                                     "Easy" -> com.example.domain.model.MemoryRating.Easy
@@ -1208,7 +1220,8 @@ fun AddUnitScreen(
             onDismissRequest = { editingLogId = null },
             title = { Text(if (fa) "اصلاح ارزیابی" else if (strings.languageCode == "de") (if (isFirstStudy) "Erste Bewertung korrigieren" else "Bewertung korrigieren") else if (isFirstStudy) "Correct first-study rating" else "Correct this rating") },
             text = {
-                Column {
+                // It scrolls: in landscape or at a large font the day button and the messages below it were cut off.
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(if (isFirstStudy) (if (fa) "سختی اولیه" else if (strings.languageCode == "de") "Anfängliche Schwierigkeit" else "Initial difficulty") else strings.memoryRating, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

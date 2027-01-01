@@ -12,23 +12,29 @@ simulation results.
 | `residency.py` | Two years to an exam: Yadora's strategies (default, a final Review-ahead push, a higher target) against random and oldest-first review, a fixed-interval ladder and plain FSRS-6, all at the Yadora twin's modeled review budget. Reports the average recall on exam day, the share of topics at 90%+ and the weakest tenth. |
 | `one_exam.py` | One exam, one year, a fixed daily budget and a finite syllabus: how to split the day between new material and reviews, which target leaves the most on exam day, and what spare time on Review ahead is worth (RESEARCH.md §2.8). Never-studied topics count 0. |
 | `yadora_model.py` | FSRS-6 and Yadora's scheduling rules, transcribed from the Kotlin sources. Both tools use it. |
-| `test_yadora_model.py` | Checks the transcription against the py-fsrs 6.3.1 goldens the app is tested with, and against kotlin-stdlib's RNG (`kotlin_fuzz_reference.json`) for the interval fuzz. |
+| `test_yadora_model.py` | Checks the transcription against the py-fsrs goldens the app is tested with (6.3.2, the live equations, and 6.3.1, which reviews stamped YADORA-8 or earlier replay with), and against kotlin-stdlib's RNG (`kotlin_fuzz_reference.json`) for the interval fuzz. |
 | `test_analyze.py` | Runs `analyze.py` on `fixtures/sample_export.json`, a real app export, and checks every log replays exactly and that tampering is caught. |
 | `forecast_audit.py` | Scores immutable `REVIEW_FORECAST v1` events. Keeps original predictions and subjective answers separate from mutable replay/corrected answers; never invents forecasts for legacy rows. |
 | `test_forecast_audit.py` | Checks corrections, merged log ownership, exclusions, invalid/duplicate snapshots, finite scores and small-cluster uncertainty. |
+| `test_forecast_baselines.py` | Checks the past-only reference the forecast audit compares FSRS with: saved order, warm-up, separate streams. |
+| `sensitivity.py` | Three questions about the assumptions, on generated data: same-day repeats, whole topics against their parts, repeated looks at a growing history ([docs/SENSITIVITY.md](../../docs/SENSITIVITY.md)). |
 | `test_method_uncertainty.py` | Checks repeated-topic uncertainty, covariance across methods, clock rollback and exposure boundaries in the observational method comparison. |
 
 ```
 python3 tools/pilot/analyze.py exports/ --out pilot_report
 python3 tools/pilot/simulate.py                      # ~3 minutes; --quick for a smoke test
 python3 tools/pilot/simulate.py --weights pilot_report/fitted_weights.json
-python3 tools/pilot/experiments.py                   # ~30 minutes; --quick, --only order,relearn,cap,maxivl,adaptive
+python3 tools/pilot/experiments.py                   # ~30 minutes; --quick, --only order,relearn,cap,maxivl,adaptive,headroom,calibration,stability
 python3 tools/pilot/residency.py --seeds 6            # ~30-40 minutes; --quick, --only default,fast,slow,heavy
 python3 tools/pilot/test_yadora_model.py && python3 tools/pilot/test_analyze.py
 python3 tools/pilot/test_forecast_audit.py
 python3 tools/pilot/forecast_audit.py exports/ --out prospective_report
-python3 tools/pilot/test_method_uncertainty.py
+python3 tools/pilot/test_forecast_baselines.py && python3 tools/pilot/test_method_uncertainty.py
 ```
+
+For exports the current app has just written (CI does this), `analyze.py --require-complete-replay` and
+`forecast_audit.py --require-complete` also fail when a review could not be replayed or has no sound forecast. Leave both
+off for participants' files: older builds did not write everything these ask for.
 
 `yadora_model.py` must change whenever `Fsrs6.kt`, `MedScheduler.kt` or `RecallCalibration.kt` change a
 rule that decides an interval. If it falls behind, `test_analyze.py` fails on the fixture and the
@@ -94,9 +100,10 @@ methods can confound it. A significant gap is a reason to investigate, never an 
 to scheduling or proof that one study method caused better retention.
 
 
-### Optional estimates in research exports
+### Versions of the research export
 
-Version 16 introduced `studyMinutes`. Version 17 adds a Boolean `studyMinutesCensored` for every log.
+Version 18 (27 December 2026) gives each event its saved id, so events and reviews can be put in the order they were
+saved. Version 16 introduced `studyMinutes`. Version 17 adds a Boolean `studyMinutesCensored` for every log.
 A choice of 60+ is stored as 60 with the flag set. Earlier v16 files encode the same choice without a flag.
 Missing estimates (-1 or absent in legacy exports) contribute to the denominator only. No database migration
 is needed. `analyze.py` reports coverage, bucket counts, the fraction censored among estimates given and

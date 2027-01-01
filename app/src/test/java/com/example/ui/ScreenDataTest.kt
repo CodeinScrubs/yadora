@@ -5,8 +5,10 @@ import com.example.MedReviewApplication
 import com.example.data.AnalyticsExporter
 import com.example.data.local.entity.ReviewLogEntity
 import com.example.ui.add.DraftTextSaver
+import com.example.ui.progress.countStep
 import com.example.ui.progress.retentionEntries
 import com.example.ui.review.nearDayWord
+import com.example.ui.theme.memoryStateColor
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
@@ -134,6 +136,30 @@ class ScreenDataTest {
             assertTrue(json.contains("java.lang.IllegalStateException"))
         } finally {
             log.delete()
+        }
+    }
+
+    /** Above 4,000 reviews a day's axis had no step at all; below, it must stay whole and short. */
+    @Test
+    fun `a count axis has whole steps and at most five ticks`() {
+        for (max in listOf(1f, 2f, 3f, 4f, 5f, 8f, 9f, 17f, 40f, 41f, 99f, 130f, 999f, 4_000f, 4_001f, 9_999f, 250_000f)) {
+            val step = countStep(max)
+            val steps = kotlin.math.ceil(max / step).toInt()
+            assertTrue("$max in steps of $step is $steps steps", step >= 1 && steps in 1..4)
+        }
+        assertEquals(1, countStep(4f))
+        assertEquals(2, countStep(5f))
+        assertEquals(50, countStep(199f))
+        assertEquals(2_000, countStep(4_001f))
+    }
+
+    /** In the dark theme Strong and Learning were one and the same green. */
+    @Test
+    fun `each memory state has a colour of its own in both themes`() {
+        val states = listOf("New", "Learning", "Building", "Strong", "NeedsRelearn")
+        for (dark in listOf(false, true)) {
+            val colours = states.associateWith { memoryStateColor(it, dark) }
+            assertEquals("dark=$dark $colours", states.size, colours.values.toSet().size)
         }
     }
 }

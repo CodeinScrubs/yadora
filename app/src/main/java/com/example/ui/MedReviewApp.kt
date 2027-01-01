@@ -106,7 +106,6 @@ fun MedReviewApp(
         modifier = Modifier.oneTapPerStep { navController.currentBackStackEntry?.id },
         bottomBar = {
             if (showBottomBar) {
-// Keep the same imports but ensure we have everything
                 NavigationBar(
                     containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface,
                     contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,

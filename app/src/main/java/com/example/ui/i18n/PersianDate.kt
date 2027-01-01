@@ -67,6 +67,9 @@ object PersianDate {
         return sb.toString()
     }
 
+    /** A version is not a decimal number: with the decimal separator "1.1.3" read like a date, "۱٫۱٫۳". */
+    fun faVersion(version: String): String = version.split('.').joinToString(".") { faDigits(it) }
+
     fun faDigits(n: Int): String = faDigits(n.toString())
     fun faDigits(n: Long): String = faDigits(n.toString())
 

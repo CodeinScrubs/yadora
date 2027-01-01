@@ -1,7 +1,7 @@
 # Research brief: the mathematics of Yadora's review scheduler
 
-*Historical brief originally written on 3 October 2026. This revision describes the repository state reviewed on
-12 December 2026 (app 1.1, build 4, research export v17). Verify every implementation detail against the current source and the current export schema before
+*Historical brief originally written on 3 October 2026. This revision describes the repository state of
+1 January 2027 (app 1.1.3, build 7, research export v18). Verify every implementation detail against the current source and the current export schema before
 using this brief; the source tree and `docs/PILOT.md` are authoritative if this document drifts. The questions below
 are scientific and do not authorize changes to the production scheduler.*
 
@@ -117,7 +117,8 @@ The equations:
 - **Lapse** (`G = 1`, `t ≥ 1`):
   `S′ = min(w11·D^(−w12)·((S + 1)^(w13) − 1)·e^(w14·(1 − R)), S/e^(w17·w18))`.
   The second bound is `≈ 0.952·S`.
-- **Same day** (`t < 1`): `S′ = S·e^(w17·(G − 3 + w18))·S^(−w19)`. The multiplier is floored at 1 for Good and Easy.
+- **Same day** (`t < 1`): `S′ = S·e^(w17·(G − 3 + w18))·S^(−w19)`. The multiplier is floored at 1 for Hard, Good and
+  Easy. (Before 2026-10-09 the app followed 6.3.1, which floors Good and Easy only; those reviews replay that way.)
 - **Bounds:** `S ≥ 0.001`; S has no upper bound.
 - **Elapsed time:** `t` counts whole local calendar days between two reviews, which is how the weights were
   fitted (Anki day numbers).
@@ -128,7 +129,8 @@ The equations:
   Topics the learner marks Important use `r + 0.03`, at most 0.97.
 - **Interval after a success.** The interval is `I(r, S′)·k`, where `k` is the learner's calibration scale
   (below). It is kept between 1 and 365 days, and at most 5 days after a first rating. If the interval is at
-  least 3 days, a deterministic jitter of ±5% (uniform, seeded by topic and review number) is applied last.
+  least 3 days, a deterministic jitter of ±5% (uniform, seeded by topic and review number) is applied last; it never
+  takes such an interval below 3 days or a first one above 5.
 - **After Forgot.** The topic returns the next day, and its state follows the lapse equation.
 - **Understanding clock.** This is a second deadline, separate from memory; the memory model never sees
   understanding.
@@ -136,7 +138,7 @@ The equations:
   - Partial brings it back in 2, 3 or 4 days, after a Hard, Good or Easy memory rating.
   - Each review in a row that leaves understanding unrepaired (Partial or Confused, with a successful recall)
     doubles the deadline: 3, 6, 12, 24 days and so on.
-  - A deadline that would not come before the memory interval is dropped.
+  - A deadline that would not come before the memory interval, jitter included, is dropped.
 
   The topic is due at the earlier of the two clocks.
 - **Calibration scale k.** Each review stores the R the model predicted at that moment.
@@ -149,7 +151,8 @@ The equations:
 
   The upper bound of 1 is deliberate: the calibration may shorten intervals but never lengthens them (section 4).
 - **Personal weight set.** When a learner has at least 640 eligible reviews (and 20% more than at the last
-  attempt, or 30 days later), the phone runs py-fsrs 6.3.1's training procedure on that learner's history:
+  attempt, or 30 days later), the phone runs py-fsrs's training procedure (the same in 6.3.1 and 6.3.2) on that
+  learner's history:
   - binary cross-entropy on success or failure, with same-day reviews left out of the loss;
   - Adam with a learning rate of 0.04 and cosine annealing, 5 epochs, batches of 512;
   - every weight clamped to the reference bounds;
@@ -163,18 +166,20 @@ The equations:
   3. It does not lengthen intervals: across topics, the geometric mean of the new next interval divided by the
      default one is at most 1.
 
-  In simulation, it was never adopted for a learner the defaults describe (0 of 40 refits). For a strongly
-  different learner it was adopted 9 times in 10, at about 9,000 reviews.
+  In simulations of two years with about 25 refits each, 3 of 200 learners the defaults describe had their weights
+  changed (1.5%, 95% interval 0.5 to 4.3%). Every one of 100 strongly different learners was given a better set within
+  the first year; of 100 moderately different ones, 4 within a year and 72 within two (`docs/SENSITIVITY.md`).
 - **Daily plan.** First ratings are never held back. Due reviews are ranked by:
 
   `priority = 100·[Important] + 5·(days past the earlier due date) + min(200, 80·(1 − R)·R·g)`
 
   Here `g = (S′_Good − S)/S` is the relative gain in stability that a Good review would give now. The top of the
-  list fills what remains of the day's limit.
-- **Review ahead.** Once the day's reviews are done, the learner may review rated topics that are not yet due,
-  lowest predicted recall first, 20 at a time. FSRS scores them as ordinary early reviews.
-- **Backlog recovery.** On request, overdue reviews beyond today's remaining capacity are spread over the next 3
-  to 14 days, depending on the daily limit, most urgent first.
+  list, up to what remains of the day's limit, is today's share; every other due topic stays listed below it in the
+  same order. The learner opens topics one at a time, in any order.
+- **Review ahead.** Under the due topics, Today lists rated topics that are not yet due, lowest predicted recall
+  first (up to 30). FSRS scores reviewing one as an ordinary early review.
+- **Backlog.** An overdue backlog is not moved: it stays listed, most urgent first. (Until 2026-10-09 the app could
+  spread it over the next 3 to 14 days on request.)
 
 ### 2.3 The data each learner produces
 
@@ -192,8 +197,10 @@ For every review, the export holds:
 It also holds deferrals, reminders that fired and were tapped, and rating corrections.
 
 For every topic, it holds the subject, the Important flag and size proxies: note length, whether a source is
-given, and title length. Titles and notes themselves are not exported. Stability and difficulty are not stored;
-they are recomputed by replaying the history.
+given, and title length. Titles and notes themselves are not exported. The review log stores no stability or
+difficulty: they are recomputed by replaying the history. Since 2026-10-09 every review also saves one forecast that
+later corrections never change: the prediction, the stability and difficulty before the review, the time zone and the
+dates that were set. Older reviews have none.
 
 **Study time is not objectively timed.** The export can contain an optional learner-selected rough duration category
 (`studyMinutes`) and a separate app-screen duration (`reviewDurationMs`). The latter measures how long the app's
@@ -210,10 +217,13 @@ replays every exported review exactly.
 **Simulation results.** These are circular for questions about real memory, because in the simulation the
 learner's true memory is FSRS-6 itself.
 
-- **Against no schedule.** At equal review time, a simulated student following Yadora beats one who reviews
-  without a schedule by 4.7 to 8.7 points on a quiz a year later.
+- **Against no schedule.** At equal modeled review effort (a failed review costs 1.5 successful ones), a simulated
+  student following Yadora beats one who reviews without a schedule by 4.7 to 8.7 points on a quiz a year later.
+- **Against a disciplined fixed ladder** (1-3-7-14-30-60-120-240-365 days, most overdue for its step first), over one
+  year at equal modeled effort: the ladder is 0.2 to 0.6 points better on average, and Yadora 3.8 to 6.5 points better
+  on the weakest tenth of topics.
 - **Inflated ratings.** These are the largest loss a learner controls. If 30% of lapses are rated Hard, the
-  student loses 1.5 points (2.6 before the "never lengthen" rule).
+  student loses 1.6 points (2.6 before the "never lengthen" rule).
 - **A perfect model.** An oracle that knows the learner's true memory adds at most about 0.3 points for an
   honest learner. When ratings are inflated, it adds about 10 points on the weakest tenth of topics.
 - **A stability-dependent target.** It gains 0.4 to 0.8 points when the daily limit has room, but costs the
@@ -258,7 +268,8 @@ the way the model assumes. That needs the literature, sound statistics and real 
 - In FSRS, Hard is a success.
 - In MEMORIZE (Tabibian et al.), the optimal review intensity is proportional to 1 − R, and the method covers
   many items, treated as independent.
-- Yadora stores no stability, difficulty or time zone with each review.
+- Yadora's review log stores no stability, difficulty or time zone (the separate forecast saved with each review since
+  2026-10-09 does).
 - Two AI reports that agree are not independent evidence.
 - One FSRS-6 curve stays within 2 points of a topic whose parts forget at different rates (a 70/30 two-part topic:
   1.8 points over a year; a log-normal spread of 1: 1 point). Do not argue for another curve shape from mixing alone.
@@ -294,9 +305,10 @@ one paragraph, then answer within it.
 
 1. **Rating comes after the review.** The learner rates after reviewing, by any method. No recall test,
    answer-reveal step or "rate before you look" gate will be added.
-2. **No study-time measurement.** The app will not ask how long a review took or estimate study time: the time a
-   student spends depends on how much time they have that day, so it says little about the topic. Cost
-   assumptions taken from the literature are fine.
+2. **No study-time measurement.** The app times nothing. After a review it offers an optional rough estimate (10, 20,
+   30, 45 or 60+ minutes), which may be skipped and which nothing schedules from: the time a student spends depends on
+   how much time they have that day, so it says little about the topic. Cost assumptions taken from the literature are
+   fine.
 3. **The exam date is cosmetic.** It must not influence intervals, order, targets or hints.
 4. **Personalization never lengthens intervals.** Calibration and personal weights may shorten intervals but not
    lengthen them past what the published defaults give, until an objective signal separates slow forgetting from
@@ -481,7 +493,8 @@ only after thousands of reviews.
 #### B1. How the cost of a review grows as recall falls
 
 The best retention target depends on how the cost of a review grows as recall falls: a review after heavy
-forgetting is really relearning. Yadora will not time reviews, so this cost curve has to come from the literature.
+forgetting is really relearning. Yadora does not time reviews, and its optional estimates are rough and often missing,
+so this cost curve has to come from the literature.
 
 - **(a) Evidence.** What does the research on savings in relearning (relearning faster the second time) say
   about relearning time, as a function of how much was retained or of the delay? Focus on meaningful material, and
