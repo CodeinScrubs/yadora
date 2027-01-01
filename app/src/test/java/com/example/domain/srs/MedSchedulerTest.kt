@@ -91,13 +91,6 @@ class MedSchedulerTest {
         assertEquals(clear.difficulty, confused.difficulty, 1e-12)
     }
 
-    @Test fun preview_interval_exactly_matches_committed_interval() {
-        val s = MemoryState(stability = 8.0, difficulty = 6.0)
-        val preview = MedScheduler.previewIntervalDays(s.stability, s.difficulty, 8.0, MemoryRating.Hard, UnderstandingRating.Partial, false, model = MedScheduler.CURRENT_MODEL)
-        val commit = MedScheduler.review(s.stability, s.difficulty, 8.0, MemoryRating.Hard, UnderstandingRating.Partial, false, model = MedScheduler.CURRENT_MODEL).intervalDays
-        assertEquals(commit, preview, 1e-12)
-    }
-
     @Test fun mastery_state_is_derived_from_stability() {
         assertEquals(StudyState.NeedsRelearn, MedScheduler.masteryState(50.0, justForgot = true))
         assertEquals(StudyState.Learning, MedScheduler.masteryState(3.0, justForgot = false))

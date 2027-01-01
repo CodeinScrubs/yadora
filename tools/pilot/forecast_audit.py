@@ -290,6 +290,7 @@ def write(summary, rows, out):
               "method-choice confounding or repeated significance checks. Review times are selected by the policy/user.", "",
               "| Learner | Reviews | Topics | Predicted | Reported proxy | Brier | Log loss | Changed answers |",
               "|---|---:|---:|---:|---:|---:|---:|---:|"]
+    # The table first, then what was left out: a paragraph between two rows ended the table after the first learner.
     for pid, info in summary["participants"].items():
         m = info["metrics"]
         if m["n"]:
@@ -297,10 +298,12 @@ def write(summary, rows, out):
                           f"{m['brier']:.4f} | {m['log_loss']:.4f} | {m['answer_changed']} |")
         else:
             report.append(f"| {pid} | 0 | 0 | — | — | — | — | 0 |")
-        report.extend(["", f"Excluded for {pid}: `{json.dumps(info['excluded'], sort_keys=True)}`", ""])
-    report.extend(["", "## Past-only predictive baseline", "",
+    report.append("")
+    for pid, info in summary["participants"].items():
+        report.extend([f"Excluded for {pid}: `{json.dumps(info['excluded'], sort_keys=True)}`", ""])
+    report.extend(["## Past-only predictive baseline", "",
                    "The reference uses the last 50 retained valid original delayed-review ratings, with Laplace smoothing "
-                   "and a 20-review warm-up. It resets for each learner/model/set/policy/session/due-context stream. "
+                   "and a 20-review warm-up. It resets for each learner/model/set/policy/session/due-context/rating-definition stream. "
                    "Its probability is computed before adding this review's outcome, in saved-id order even when the "
                    "clock moved backwards. These constants are fixed diagnostics, not a validated optimal predictor.", "",
                    "Raw FSRS and the reference are scored on exactly the same post-warm-up reviews. A positive log-loss "
@@ -323,7 +326,7 @@ def write(summary, rows, out):
         report.append(f"| {pid} | {comparison['n']} | {comparison['raw_model_log_loss']:.5f} | "
                       f"{comparison['baseline_log_loss']:.5f} | {comparison['log_loss_advantage']:+.5f} | "
                       f"{interval} | {comparison['effective_topics']:.2f} |")
-    report.extend(["", "Group results are in summary.json, separated by learner, memory model, weight set, policy, session and due context.",
+    report.extend(["", "Group results are in summary.json, separated by learner, memory model, weight set, policy, session, due context and rating definition.",
                    "Malformed/duplicate snapshots: " + str(len(summary["issues"]))])
     report.extend("- " + error for error in summary["issues"])
     with open(os.path.join(out, "report.md"), "w", encoding="utf-8") as stream:

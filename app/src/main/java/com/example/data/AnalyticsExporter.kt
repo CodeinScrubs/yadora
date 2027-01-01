@@ -86,13 +86,15 @@ object AnalyticsExporter {
             "build that records it; written when a new build, or a reinstall of the same version code, first opens or its " +
             "6-hourly worker first runs, so a change in the logs can be dated to an update), TIME_ZONE (zone=<id> " +
             "offset=<+hh:mm> previous=<id or none>: the zone the phone counts its days in, recorded whenever it differs " +
-            "from the last one seen; a review's elapsedDays are local calendar days in the zone it was made in), " +
+            "from the last one seen; a review's elapsedDays are local calendar days in the zone it was saved in, the zone " +
+            "its REVIEW_FORECAST names), " +
             "SETTINGS_CHANGED (key=daily_review_limit|desired_retention|reminder_time old=<v> new=<v>: when the learner " +
             "changed a setting the plan depends on) and the PERSONAL_MODEL family. RATING_CORRECTED also carries " +
             "upto=<id>: the topic's last log when the correction replayed it; the logs after log=<id> up to it were " +
             "recomputed (an event without upto: the later logs reviewed before it). REVIEW_DATE_CORRECTED (log=<id> upto=<id> " +
-            "from=<ms> to=<ms>, since export v16): the day a logged review happened was moved, and its log and the logs " +
-            "after it up to upto were recomputed.")
+            "from=<ms> to=<ms> zone=<id>, since export v16, zone since app 1.1.3): the day a logged review happened was " +
+            "moved, and its log and the logs after it up to upto were recomputed (its elapsedDays and the next log's " +
+            "counted again, in that zone).")
         put("reviewDurationMs", "How long the review screen showed the topic before the rating, capped at 30 minutes. NOT " +
             "the time the review took: a review is done by any method, mostly outside the app (a question bank, a book).")
         put("reviewForecast", "REVIEW_FORECAST events (v=1) are immutable snapshots saved atomically with a review: log=<id> joins " +
@@ -379,7 +381,9 @@ object AnalyticsExporter {
             put(
                 "personalModelGate",
                 "${com.example.domain.srs.Fsrs6Optimizer.FOLDS} time-series folds (each later chunk predicted by a fit on earlier reviews), " +
-                    "paired per-review log loss, one-sided z >= ${com.example.domain.srs.Fsrs6Optimizer.ACCEPT_Z}",
+                    "paired per-review log loss, one-sided z >= ${com.example.domain.srs.Fsrs6Optimizer.ACCEPT_Z}; and, refitted on " +
+                    "everything, its first ratings keep their order and it does not lengthen this learner's intervals against the " +
+                    "defaults (geometric mean of the next intervals' ratios at most 1)",
             )
         })
 

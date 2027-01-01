@@ -75,7 +75,9 @@ object MedScheduler {
      * bigger unit than a flashcard and a given learner may forget faster or slower than that
      * average. [RecallCalibration] estimates ONE number from the last few hundred real recall
      * reviews — the stability scale that makes the model's predicted recall rate match the rate
-     * actually observed — shrinks it toward 1 while evidence is thin, and clamps it to 0.5..2.
+     * actually observed — shrinks it toward 1 while evidence is thin, and keeps it within 0.5..1: it shortens
+     * intervals and never lengthens them (the owner's decision, 2026-09-28). Scales up to 2 that older builds stored
+     * still replay as they were given.
      *
      * It scales the INTERVAL only, never the stored state: the memory model keeps its own
      * arithmetic, and the correction is equivalent to a per-user retention adjustment. Each review
@@ -803,20 +805,6 @@ object MedScheduler {
     }
 
     /**
-     * Elapsed time as the memory model expects it: COMPLETED whole days.
-     *
-     * The reference measures a review's age with a whole-day difference, and the weights were fitted
-     * on histories recorded that way. Feeding fractional days runs the model outside the domain it
-     * was fitted on. It also injects noise Yadora cannot justify: on a day-granularity app, reviewing
-     * a topic at 22:00 instead of 09:00 must not earn a different interval than reviewing it that
-     * morning -- same calendar day, same evidence.
-     *
-     * Applied on the FSRS-6 path ONLY. The FSRS-5 path stays fractional because it is frozen: it has
-     * to keep reproducing the schedules users were actually given, deviations included.
-     *
-     * The same-day branch is unaffected -- floor(x) < 1 exactly when x < 1.
-     */
-    /**
      * Elapsed time between two instants, measured the way the OWNING model expects.
      *
      * FSRS-6 gets whole LOCAL CALENDAR DAYS, not floored elapsed milliseconds, because that is what
@@ -862,7 +850,6 @@ object MedScheduler {
                 it.isFinite() && it >= 0.0 && it == kotlin.math.floor(it)
         }
 
-    /** The elapsed days a replay feeds [model] for one review: its stored count when that is reusable, else counted again. */
     /**
      * Where a re-encoding exposure (a later FIRST_STUDY row, only a merge makes one) leaves a replay's clock: at the
      * exposure, never before the review the clock already stands at. A merged copy can be saved after a later review
@@ -874,6 +861,7 @@ object MedScheduler {
      */
     fun exposureClock(clock: Long, exposureAt: Long): Long = maxOf(clock, exposureAt)
 
+    /** The elapsed days a replay feeds [model] for one review: its stored count when that is reusable, else counted again. */
     fun replayElapsedDays(
         fromMillis: Long,
         toMillis: Long,
@@ -885,9 +873,20 @@ object MedScheduler {
     ): Double = (if (merged) null else storedModelDays(storedElapsedDays, schedulerVersion, logType, model))
         ?: modelElapsedDays(fromMillis, toMillis, model)
 
-    private fun localDate(millis: Long): java.time.LocalDate =
-        java.time.Instant.ofEpochMilli(millis).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-
+    /**
+     * Elapsed time as the memory model expects it: COMPLETED whole days.
+     *
+     * The reference measures a review's age with a whole-day difference, and the weights were fitted
+     * on histories recorded that way. Feeding fractional days runs the model outside the domain it
+     * was fitted on. It also injects noise Yadora cannot justify: on a day-granularity app, reviewing
+     * a topic at 22:00 instead of 09:00 must not earn a different interval than reviewing it that
+     * morning -- same calendar day, same evidence.
+     *
+     * Applied on the FSRS-6 path ONLY. The FSRS-5 path stays fractional because it is frozen: it has
+     * to keep reproducing the schedules users were actually given, deviations included.
+     *
+     * The same-day branch is unaffected -- floor(x) < 1 exactly when x < 1.
+     */
     fun completedModelDays(elapsedDays: Double): Double =
         kotlin.math.floor(elapsedDays.coerceAtLeast(0.0))
 
@@ -904,8 +903,7 @@ object MedScheduler {
      *
      * Design constraints this deliberately satisfies:
      *  - DETERMINISTIC per (unitId, reviewCount): preview == commit == replay, always. The seed is
-     *    the unit's PRIOR review count (0, 1, 2, …) — strictly increasing per review, unlike the
-     *    the reviewNumber, which is 0 for every first rating and so would not vary per review).
+     *    the unit's PRIOR review count (0, 1, 2, …), which is strictly increasing per review.
      *  - MULTIPLICATIVE: the same factor applies to Clear/Partial/Confused previews of the same
      *    review, so the transparent understanding ratios (×0.9 / ×0.8) are preserved exactly.
      *  - Never fuzzes short BASE intervals (< 3 days): relearn-tomorrow and other tight early
@@ -954,20 +952,6 @@ object MedScheduler {
         "YADORA-1", "YADORA-2", "YADORA-3", "YADORA-4", "YADORA-5", "YADORA-6", "YADORA-7" -> false
         else -> true // Unstamped rows are backfilled under the current policy, like the other replay rules.
     }
-
-    /** Convenience for the rating-button preview; identical math to [review]. */
-    fun previewIntervalDays(
-        stability: Double,
-        difficulty: Double,
-        elapsedDays: Double,
-        memoryRating: MemoryRating,
-        understanding: UnderstandingRating,
-        highYield: Boolean,
-        reviewNumber: Int = 1,
-        model: MemoryModel,
-    ): Double = review(
-        stability, difficulty, elapsedDays, memoryRating, understanding, highYield, reviewNumber, model = model,
-    ).intervalDays
 
     /**
      * Ordering score for the due queue and the overdue-redistribution plan. Higher = review sooner /
@@ -1088,16 +1072,16 @@ object MedScheduler {
         if (value.isFinite() && value >= 0.0) value else 0.0
     }.getOrDefault(0.0)
 
-    /**
-     * Derive a mastery state from the memory model (replacing the old review-count thresholds, which
-     * were decoupled from scheduling). Mastery tracks stability so the badge and the scheduler agree.
-     */
     /** Stability at which a topic stops being "Learning". POLICY, not a measured boundary. */
     const val BUILDING_STABILITY_DAYS = 7.0
 
     /** Stability at which a topic counts as "Strong". POLICY, not a measured boundary. */
     const val STRONG_STABILITY_DAYS = 21.0
 
+    /**
+     * Derive a mastery state from the memory model (replacing the old review-count thresholds, which
+     * were decoupled from scheduling). Mastery tracks stability so the badge and the scheduler agree.
+     */
     fun masteryState(stability: Double, justForgot: Boolean): StudyState = when {
         justForgot -> StudyState.NeedsRelearn
         stability < BUILDING_STABILITY_DAYS -> StudyState.Learning

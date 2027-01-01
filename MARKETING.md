@@ -119,7 +119,7 @@ everything that isn't a flashcard).
 > 🔔 Reminders built to survive reboots and battery savers
 > 🌍 English, فارسی (Jalali calendar), Deutsch
 > 📴 100% offline — no account, no ads, your data is yours
-> Built by a doctor who needed it to exist. Link in bio.
+> Built by someone preparing for their own residency exam. Link in bio.
 
 ---
 

@@ -1,8 +1,12 @@
 package com.example.ui
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -26,3 +30,16 @@ internal fun dayTicks(): Flow<Unit> = flow {
         delay(60_000L - System.currentTimeMillis() % 60_000L)
     }
 }
+
+/**
+ * The start of today (local midnight, epoch ms) for a screen that prints or compares it: read here, the composition is
+ * drawn again when the date or the time zone changes. The Calendar Plan and the exam countdown read the clock only when
+ * something else redrew them, so a phone left on them overnight still called yesterday "Today" (found 2027-01-01).
+ */
+@Composable
+internal fun rememberStartOfToday(): Long {
+    val starts = remember { dayTicks().map { startOfToday() } }
+    return starts.collectAsStateWithLifecycle(initialValue = remember { startOfToday() }).value
+}
+
+private fun startOfToday(): Long = ZoneId.systemDefault().let { LocalDate.now(it).atStartOfDay(it).toInstant().toEpochMilli() }

@@ -108,8 +108,9 @@ The record limit is SQLite's, not the memory's: Android reads rows through a 2 M
 screen that lists topics. The Add and Edit screen refuses to save such a topic, with a message, for the same reason, and
 so does a merge whose combined text would pass the limit: whatever the app can store, its backup can restore.
 
-Read IDs, counts, timestamps, integer settings and the format version as exact JSON integers. Equivalent forms such as
-`20.0` are valid. Reject fractional values, overflow and quoted numbers. Reject duplicate keys, repeated sections,
+Read IDs, counts, timestamps and the format version as exact JSON integers. Equivalent forms such as
+`20.0` are valid. Reject fractional values, overflow and quoted numbers. A setting follows the same test but costs only
+itself: a whole-number setting that fails it goes to its default, and it never wraps into another value. Reject duplicate keys, repeated sections,
 invalid references and trailing documents. An event can legitimately reference a topic that was permanently purged.
 
 A topic must have at least as many history rows as reviews it counts. Compare with ALL its rows, not only the graded

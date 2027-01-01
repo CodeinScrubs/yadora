@@ -104,13 +104,6 @@ class MedReviewRepository(
      */
     suspend fun <R> inTransaction(block: suspend () -> R): R = database.withTransaction(block)
 
-    /** Update a batch atomically — a crash mid-way must not leave a half-applied recovery plan. */
-    suspend fun updateUnitsAtomic(units: List<StudyUnitEntity>) {
-        database.withTransaction {
-            units.forEach { studyUnitDao.updateUnit(it) }
-        }
-    }
-
     /**
      * Save [unit], whose study date was changed on the Edit screen, with everything that follows from that date.
      *
@@ -138,9 +131,18 @@ class MedReviewRepository(
                 )
                 first.logType == "FIRST_STUDY" -> {
                     val studiedAt = minOf(unit.studiedAt, first.reviewedAt)
-                    studyUnitDao.updateUnit(unit.copy(studiedAt = studiedAt))
                     val model = MedScheduler.MemoryModel.of(first.schedulerVersion)
-                    reviewLogDao.insertLog(first.copy(elapsedDays = MedScheduler.modelElapsedDays(studiedAt, first.reviewedAt, model)))
+                    val elapsed = MedScheduler.modelElapsedDays(studiedAt, first.reviewedAt, model)
+                    // The row's own recall figure is read at that gap, from the neutral state a topic has before its first
+                    // rating, exactly as a replay writes it. Nothing schedules from it, but it stayed at the old gap, so
+                    // the exported row contradicted itself (RandomUseTest, 2027-01-01).
+                    ensureMemoryModelLoaded()
+                    val before = MedScheduler.firstStudy(UnderstandingRating.Partial, unit.highYield).state.stability
+                    val recall = MedScheduler.retrievability(elapsed, before, model, first.parameterSetId)
+                    reviewLogDao.insertLog(first.copy(elapsedDays = elapsed, retrievabilityAtReview = recall))
+                    studyUnitDao.updateUnit(
+                        unit.copy(studiedAt = studiedAt, retrievability = if (unit.reviewCount == 1) recall else unit.retrievability)
+                    )
                 }
                 else -> {
                     studyUnitDao.updateUnit(unit)
@@ -1450,6 +1452,7 @@ class MedReviewRepository(
         // the live path applies to the same rows (MedScheduler.continuesUnrepairedStreak).
         var unrepairedStreak = 0
         val updatedLogs = ArrayList<ReviewLogEntity>(logs.size)
+        var previousStored: ReviewLogEntity? = null
 
         for (log in logs) {
             // Strict: a corrupt rating must ABORT the correction (callers catch and leave the topic
@@ -1476,9 +1479,21 @@ class MedReviewRepository(
             // The topic's OWN model decides how elapsed time is counted; a frozen FSRS-5 history
             // must keep replaying on fractional milliseconds. An FSRS-6 recall replays with the day count it was
             // scheduled with, not one counted again in today's time zone (MedScheduler.storedModelDays).
-            val elapsed = MedScheduler.replayElapsedDays(
+            // ONE seed per history: only the chronologically first log can be it (the long note below).
+            val isFirstLogOfHistory = log.id == logs.first().id
+            // The seed's own gap, from the study date, enters no calculation. Unless its day is being corrected it keeps
+            // the count it recorded; counting again after a journey changed it by a day (RandomUseTest, 2027-01-01).
+            val keepsFirstGap = isFirstLogOfHistory && !merged && log.logType == "FIRST_STUDY" && !(editingThis && movedFrom != null) &&
+                log.elapsedDays >= 0.0 && MedScheduler.MemoryModel.of(log.schedulerVersion) == replayModel
+            val elapsed = if (keepsFirstGap) log.elapsedDays else MedScheduler.replayElapsedDays(
                 prevTime, log.reviewedAt, replayModel, log.elapsedDays, log.schedulerVersion, log.logType, merged,
             )
+            // The interval in force when this review was made. It is not always the one the review before it set: a topic
+            // switched to Important in between was brought forward, and the calibration's evidence rule reads this figure.
+            // So the row keeps what it recorded unless the replay changed that earlier interval (the same test).
+            val intervalBefore = if (!merged && previousStored != null && previousStored.nextIntervalDays == prevInterval) log.previousIntervalDays
+                else prevInterval
+            previousStored = log
 
             // Timezone-stable classification: trust the logType RECORDED at review time. Recomputing
             // it from timestamps here would use the DEVICE'S CURRENT timezone — a user who travels
@@ -1491,8 +1506,7 @@ class MedReviewRepository(
             // one per absorbed copy (merging re-points their logs onto the survivor). Without this
             // guard, correcting any old rating — or merely editing the merged topic's studied date,
             // which replays through here too — silently discarded the merge's weighted-average
-            // memory state. Only the chronologically FIRST log can be a seed.
-            val isFirstLogOfHistory = log.id == logs.first().id
+            // memory state. Only the chronologically FIRST log can be a seed (isFirstLogOfHistory above).
 
             // A LATER first-study row is a RE-ENCODING EXPOSURE, not a retrieval.
             //
@@ -1604,7 +1618,7 @@ class MedReviewRepository(
                 log.copy(
                     memoryRating = mem.name,
                     understandingRating = undStored,
-                    previousIntervalDays = prevInterval,
+                    previousIntervalDays = intervalBefore,
                     nextIntervalDays = interval,
                     previousState = prevStateName,
                     nextState = nextStateName,
@@ -1690,7 +1704,18 @@ class MedReviewRepository(
         // tightened when it was switched, and correcting an old answer gave it the longer interval back while it still
         // said Important (an outside audit, 2026-12-27).
         val lastGraded = updatedLogs.lastOrNull { it.logType != "FIRST_STUDY" || it.id == updatedLogs.first().id }
-        val scheduled = if (unit.highYield && lastGraded?.wasImportantAtReview == 0) tightenedForImportant(replayed) else replayed
+        // A replay that leaves the last review as it was leaves the interval in force since then too. Worked out again it took
+        // today's calibration, and a topic switched off Important and on again under a higher target got its longer interval
+        // back (RandomUseTest, 2027-01-01).
+        val lastStored = stored.firstOrNull { it.id == lastGraded?.id }.takeIf { !merged }
+        val unchanged = lastStored != null && unit.currentIntervalDays >= MedScheduler.MIN_INTERVAL_DAYS &&
+            lastStability == unit.stability && lastInterval == lastStored.nextIntervalDays && lastReviewedAt == lastStored.reviewedAt
+        val shortened = lastStored != null && unit.currentIntervalDays < lastStored.nextIntervalDays
+        val scheduled = when {
+            unchanged -> com.example.ui.add.TopicEdit.applyImportantInterval(replayed, unit.currentIntervalDays)
+            unit.highYield && (lastGraded?.wasImportantAtReview == 0 || shortened) -> tightenedForImportant(replayed)
+            else -> replayed
+        }
         // The date the learner picked themself is not the replay's to take: correcting the understanding of an old review
         // moved a topic they had put off by 100 days (the same audit).
         val kept = keptDeferral(
@@ -1710,6 +1735,7 @@ class MedReviewRepository(
             if (ratingChanged) stored.firstOrNull { it.id == logId }?.let { before ->
                 database.eventLogDao().insert(
                     com.example.data.local.entity.EventLogEntity(
+                        at = now,
                         type = "RATING_CORRECTED",
                         unitId = unitId,
                         detail = "log=$logId upto=${stored.maxOf { it.id }} memory=${before.memoryRating}>${newMemory.name} " +
@@ -1722,9 +1748,11 @@ class MedReviewRepository(
             movedFrom?.let { from ->
                 database.eventLogDao().insert(
                     com.example.data.local.entity.EventLogEntity(
+                        at = now,
                         type = com.example.data.RecomputedPredictions.DATE_EVENT,
                         unitId = unitId,
-                        detail = "log=$logId upto=${stored.maxOf { it.id }} from=$from to=$newReviewedAt",
+                        // The zone: the moved review's day count, and the next one's, were made again in it.
+                        detail = "log=$logId upto=${stored.maxOf { it.id }} from=$from to=$newReviewedAt zone=${java.time.ZoneId.systemDefault().id}",
                     )
                 )
             }

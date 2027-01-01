@@ -20,7 +20,7 @@ feature, and before removing one.
 | "exactly what I was looking for": spaced repetition **without flashcards**, for chapters, lectures, courses | 16 (82) | The core concept, a settled decision (CLAUDE.md: a review is whatever the learner chooses). |
 | **simple, clean, minimal, no ads** | 37 (217) | No ads, no account, offline. Mature, calm UI. Keep every new feature out of the way. |
 | the app **sets the dates from how the review went**, so "I don't have to take care of the dates" | many | FSRS-6 plus Yadora's product layer. |
-| flexibility: "rigid sequences create a snowball" | several | Daily limit, "Not today", Spread out, and edits that respect the schedule. |
+| flexibility: "rigid sequences create a snowball" | several | Daily limit, "Not today", topics picked in any order, and edits that respect the schedule. |
 | a developer who listens and fixes fast | several | — |
 
 ## What hurt them, and where Yadora stands
@@ -34,12 +34,12 @@ feature, and before removing one.
 | **Premium not recognised, sync needing a second purchase** | 42 (111) | No purchases. |
 | **Crashes and "cannot add tasks" after an update** | 23 | CI on every change: unit tests, lint, debug and R8 release builds, a two-year soak test through the real code, and a replay of every exported review by an independent implementation. |
 | Organising: folders, subjects, subtopics ("one giant unorganised mess") | 21 (181) | Subjects (folders), filters, search and sort. A subject filter shows only its topics. Collections from older versions are kept and searchable, but the form no longer assigns them. |
-| Custom intervals ("let me change the spacing", "one day, one week, one month") | 25 (153) | Deliberately not fixed intervals: a fixed ladder leaves a tail of forgotten topics (below). The principled control is the retention target. Dates can be moved without lying to the model ("Not today", Spread out, edit), and the queue order is simulated. |
+| Custom intervals ("let me change the spacing", "one day, one week, one month") | 25 (153) | Deliberately not fixed intervals: a fixed ladder leaves a tail of forgotten topics (below). The principled control is the retention target. Dates can be moved without lying to the model ("Not today", edit), and the queue order is simulated. |
 | No tutorial ("how does this work?", "we are thrown into the app") | 11 (133) | **New:** the empty Today explains the loop in three steps. The Settings guide explains every rating in plain language. |
 | Search, sort by due date, filter today | 14 (102) | All in the Library, plus Today's plan. |
 | Calendar view | 12 (55) | Progress → Calendar plan (the next 10 days), and Today's upcoming list. |
-| Undo a wrong button; edit a task; set the date it was studied | 10 (88) | Undo in the session, rating correction from the topic's history (the whole history replays), editable study date, and "Save and rate now" for topics studied earlier. |
-| Exam date: "distribute reviews until my exam" | 8 (88) | The exam date is a countdown only (settled: it never compresses intervals). **Review ahead** covers the final weeks; the two-year simulation below shows it gets nearly everything to 90%+ on exam day. |
+| Undo a wrong button; edit a task; set the date it was studied | 10 (88) | Undo after every rating, correction of a rating or its day from the topic's history (the whole history replays), editable study date, and "Save and rate now" for topics studied earlier. |
+| Exam date: "distribute reviews until my exam" | 8 (88) | The exam date is a countdown only (settled: it never compresses intervals). **Review ahead** ("Next up · weakest first" on Today) covers the final weeks; in the two-year simulation below it brings nearly every topic to 90%+ on exam day. |
 | Links in notes not clickable (Notion); attachments | 16 (28) | **New:** web addresses in notes open when tapped. The source field already opens a link. No file attachments: a link to the PDF or the notes page does the job without copying files into the app. |
 | Widget | 8 (14) | A home-screen widget with today's count. |
 | A new "retention percentage" confused a long-time user | 1 | Yadora's retention target lives in Settings with a plain explanation, defaulting to 90%, the target used in simulations. |
@@ -60,12 +60,16 @@ for this app's scheduling:
   version.
 
 **On the average**, all three are close: at equal modeled review effort and the default target Yadora is ahead by 0.2–1.4 points
-against the ladder and 0.3–0.5 against plain FSRS-6. **On the tail**, the ladder leaves the weakest tenth of topics at
-72–83% recall on exam day, against 90–92% for Yadora (re-run 2026-09-29, RESEARCH §2.5).
+against the ladder and 0.3–0.5 against plain FSRS-6. A ladder kept with full discipline (always the topic most overdue
+for its step first) is even 0.2–0.6 points BETTER on average over one year. **On the tail** Yadora leads both times: the
+ladder leaves the weakest tenth of topics at 72–83% recall on exam day, against 90–92% for Yadora, and over one year
+Yadora's weakest tenth is 3.8–6.5 points higher (re-run 2026-09-29 and 2026-12-27, RESEARCH §2.5). So never claim a
+better average than a disciplined ladder: the claim is the weakest topics, and not needing the discipline.
 
 **With the final push**, Yadora puts 99–100% of topics at 90%+ on exam day. A plain FSRS app has no feature for
 that final push. Details: [RESEARCH.md](RESEARCH.md) §2.5.
 
 The gap that matters most is not the equations. It is everything around them that decides whether reviews
-happen at all, and whether two years of history survive a new phone. Yadora's reminders work and are free, its
-plan is honest about the daily limit, and its backups happen by themselves.
+happen at all, and whether two years of history survive a new phone. Yadora's reminders are free and built in layers
+(how reliably they arrive over weeks on real phones is what the pilot measures, PILOT.md D11), its plan is honest about
+the daily limit, and its backups happen by themselves once a folder is chosen.

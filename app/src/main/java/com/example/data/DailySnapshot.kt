@@ -9,8 +9,10 @@ import com.example.domain.srs.MedScheduler
 import com.example.notifications.NotificationScheduler
 import com.example.ui.today.DailyPlan
 import com.example.ui.today.DayBounds
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Once a day, a content-free count of the learner's load: what is due, how much of it is overdue and for how long, what
@@ -77,8 +79,10 @@ object DailySnapshot {
                 )
                 val active = app.database.studyUnitDao().getAllActiveOnce()
                 val done = app.database.reviewLogDao().countReviewsBetween(DayBounds.startOf(now), DayBounds.endOf(now))
-                app.database.eventLogDao().insert(EventLogEntity(type = EVENT, at = now, detail = detail(active, now, done, limit, source)))
-                prefs.edit { putLong(PREF_DAY, today) }
+                withContext(NonCancellable) { // the event and its mark together (TimeZoneLog)
+                    app.database.eventLogDao().insert(EventLogEntity(type = EVENT, at = now, detail = detail(active, now, done, limit, source)))
+                    prefs.edit { putLong(PREF_DAY, today) }
+                }
             }
         }.onFailure { android.util.Log.w("Yadora", "daily snapshot failed", it) }
     }

@@ -111,11 +111,11 @@ year had 33), and the other twin gets the same effort (its busiest day: 35 revie
 twin reviews everything oldest-first. **Yadora wins again: 96.5% vs 92.1%, 8/8** (91.9% if the other
 twin reviewed at random before the push).
 
-Until now, reviewing ahead in Yadora meant opening topics one at a time from the Library. So the app now
-has **Review ahead** (Today, once the day's reviews are done). It offers rated topics that are not yet
-due, weakest predicted recall first, 20 per session (`ui/today/ReviewAhead`). It reads no exam date and
-compresses no interval: each review is an ordinary early review that FSRS scores honestly. The settled
-decision that the exam date feeds nothing stands.
+Reviewing ahead in Yadora used to mean opening topics one at a time from the Library. So the app has **Review ahead**:
+since 2026-10-09 the list "Next up · weakest first" under Today's due topics, always there when it has topics (before,
+sessions of 20 once the day's reviews were done). It offers rated topics that are not yet due, weakest predicted recall
+first (`ReviewAhead` in `ui/today/QueuePlanning.kt`). It reads no exam date and compresses no interval: each review is an
+ordinary early review that FSRS scores honestly. The settled decision that the exam date feeds nothing stands.
 
 ### 2.2 What inflated ratings cost
 
@@ -502,11 +502,11 @@ the target stays flat; the owner can weigh it again, ideally with pilot data.
 **The guarantee.** No schedule can promise that a student scores higher than others. Others may study more,
 start ahead, or use better review methods, and one exam samples only some topics. Even the ideal case, an
 identical twin with identical study time, is not certain: with the one-year results (Yadora 95.3% against
-88.4% for random review and 90.1% for the disciplined oldest-first student), and exam questions drawn from the
-studied topics, the Yadora twin scores strictly higher than the disciplined twin on about 79% of 50-question exams,
-90% of 100-question exams and 97% of 200-question exams, ties on 10%, 4% and 1%, and scores lower on the rest
-(every answer assumed independent). These figures used to count a tie as half a win (84%, 92%, 98%; an outside
-audit, 2026-09-30). How answers move together changes them in both directions: the two students facing the same
+88.3% for random review and 90.7% for the disciplined oldest-first student), and exam questions drawn from the
+studied topics, the Yadora twin scores strictly higher than the disciplined twin on about 76% of 50-question exams,
+88% of 100-question exams and 96% of 200-question exams, ties on 11%, 5% and 1%, and scores lower on the rest
+(every answer assumed independent; recomputed 2027-01-01 from the table in §2, before that from an older run of it).
+These figures once counted a tie as half a win (an outside audit, 2026-09-30). How answers move together changes them in both directions: the two students facing the same
 questions narrows the gap's spread and makes the order more certain, while questions clustered on a few topics, which
 a student knows or does not as a block, widen it and make it less certain. What can be said honestly is the twin result itself, stated as a simulation, until the
 pilot measures real learners.
@@ -545,8 +545,8 @@ studied at least once, unless a share is given):
   takes time from material not yet studied once, and a higher target asks for more of them: at 20 units a day, 0.95
   leaves more than half the syllabus never studied. Protecting time for new material until the syllabus is covered
   is worth 20–45 points there, and the target then moves the score by about one point. With time to spare (45 units)
-  nothing matters much. In the app the split is the daily limit, and doing the day's new material before "Review more
-  anyway". The price of protecting new material is the tail: at 20 units and 40%, the weakest tenth sits at 57–68%,
+  nothing matters much. In the app the split is the daily limit (the line that ends today's share), and doing the day's
+  new material before the reviews listed below that line. The price of protecting new material is the tail: at 20 units and 40%, the weakest tenth sits at 57–68%,
   against 86–95% for the topics a reviews-first learner covered. (The weakest tenth counts studied topics only, so a
   high one can sit beside half a syllabus never studied; the exam score counts every topic.)
 - **The same held** for a learner who forgets 1.7× faster (at 30 units: 89.7 / 81.2 / 59.4 reviews first, 92.8–94.6
@@ -608,9 +608,9 @@ date still feeds nothing: none of this needs it.
    file name carries the research ID and date.
 4. **The analysis toolkit** (`tools/pilot/`). `analyze.py` replays every exported review through an
    independent Python transcription of the scheduler (`yadora_model.py`). That transcription is checked
-   against all 7,048 py-fsrs golden values and against kotlin-stdlib's RNG bit for bit. The phone must
-   have stored exactly the elapsed days, the prediction and the interval the rules produce. On a real app
-   export (`PilotExportFixtureTest`), all 208 logs match. Any mismatch in a friend's file is a bug on that
+   against all 7,050 py-fsrs golden values, in both releases Yadora has used, and against kotlin-stdlib's RNG bit for bit.
+   The phone must have stored exactly the elapsed days, the prediction and the interval the rules produce. On a real app
+   export (`PilotExportFixtureTest`), every log matches. Any mismatch in a friend's file is a bug on that
    phone, found without the phone.
 5. **Queue order: Important, lateness, and a capped review value** (§2.4). The bonuses for weak states and
    past lapses are gone: every simulated backlog knew more without them. Since 2026-09-29, among topics equally

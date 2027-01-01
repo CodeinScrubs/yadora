@@ -236,15 +236,6 @@ object BackupManager {
     suspend fun restoreFromJson(context: Context, json: String): Int =
         restoreFromStream(context, json.byteInputStream(Charsets.UTF_8))
 
-    /**
-     * Replace ALL data with the backup read from [input]. Returns the number of study units restored.
-     *
-     * A copy of the current data is written aside first. The file is then read record by record straight into entities
-     * ([JsonStreams]) and validated in full BEFORE anything current is touched. Only then does the copy take the place
-     * of the last safety copy, and the database is replaced in one transaction. In this order the current library and
-     * the file's are never in memory together, which halves what restoring over a long history needs. The caller owns
-     * and closes [input].
-     */
     /** The picked file could not be opened at all: a revoked permission or a provider that is gone, not a bad backup. */
     class UnreadableFile(cause: Throwable?) : java.io.IOException("Could not open the chosen file", cause)
 
@@ -323,6 +314,15 @@ object BackupManager {
             throw UnreadableFile(e)
         } ?: throw UnreadableFile(null)
 
+    /**
+     * Replace ALL data with the backup read from [input]. Returns the number of study units restored.
+     *
+     * A copy of the current data is written aside first. The file is then read record by record straight into entities
+     * ([JsonStreams]) and validated in full BEFORE anything current is touched. Only then does the copy take the place
+     * of the last safety copy, and the database is replaced in one transaction. In this order the current library and
+     * the file's are never in memory together, which halves what restoring over a long history needs. The caller owns
+     * and closes [input].
+     */
     suspend fun restoreFromStream(context: Context, input: java.io.InputStream): Int = restore(context, input, emptyAllowed = false)
 
     private suspend fun restore(context: Context, input: java.io.InputStream, emptyAllowed: Boolean): Int {
@@ -542,7 +542,7 @@ object BackupManager {
                         detail = o.strOrNull("detail")
                     )
                 }
-                "settings" -> settings = bounds.record(reader)
+                "settings" -> settings = bounds.settings(reader)
                 else -> reader.skipValue()
             }
         }
@@ -758,14 +758,12 @@ object BackupManager {
                 }
             }
             SETTINGS_INT_KEYS.forEach { k ->
-                if (s.has(k)) when (if (s.opt(k) is Number) k else null) {
+                if (s.has(k)) when (val whole = s.wholeOrNull(k)) {
                     null -> e.remove(k)
-                    "reminder_hour" -> e.putInt(k, s.optInt(k).coerceIn(0, 23))
-                    "reminder_minute" -> e.putInt(k, s.optInt(k).coerceIn(0, 59))
-                    else -> e.putInt(k, s.optInt(k))
+                    else -> e.putInt(k, whole.coerceIn(0L, if (k == "reminder_hour") 23L else 59L).toInt())
                 }
             }
-            SETTINGS_LONG_KEYS.forEach { k -> if (s.has(k)) (s.opt(k) as? Number).let { if (it != null) e.putLong(k, it.toLong()) else e.remove(k) } }
+            SETTINGS_LONG_KEYS.forEach { k -> if (s.has(k)) s.wholeOrNull(k).let { if (it != null) e.putLong(k, it) else e.remove(k) } }
             // commit() (not apply()): restore success is reported after this returns, so the
             // settings must actually be on disk by then.
             @Suppress("ApplySharedPref")
@@ -784,9 +782,11 @@ object BackupManager {
 
     /**
      * Irreversibly erases ALL user data — every subject, system, topic (including soft-deleted ones),
-     * review log, and event — plus the on-disk crash log and the pre-restore safety copy. Study
+     * review log, and event — plus the on-disk crash log, the pre-restore safety copy and the private
+     * copies of half-written notes. Study
      * settings (reminder time, retention, exam) are cleared; the chosen LANGUAGE is deliberately kept
-     * so the app doesn't jump back to English after a wipe. Reminders/alarms are cancelled.
+     * so the app doesn't jump back to English after a wipe. Reminders/alarms are cancelled, and automatic backup is
+     * switched off: the files it wrote are the learner's own, in their own folder, and stay there.
      *
      * This is what the privacy policy's "you can delete all your data at any time" promise refers to.
      * All table deletes run in ONE transaction: either everything is gone or nothing is.
@@ -829,6 +829,9 @@ object BackupManager {
         // provably gone -- a worse lie than the one this failure path exists to prevent. Leftover
         // settings are cosmetic; the destructive part succeeded, so the success message stands.
         if (!prefsCleared) android.util.Log.w("Yadora", "data deleted, but settings could not be cleared")
+        // Gives back the chosen folder and stops the daily job. Clearing its preference alone (below) left the app with
+        // access to a folder it no longer used, and the job waking up every day to do nothing (found 2027-01-01).
+        runCatching { AutoBackup.disable(context) }
         // Device-local reminder bookkeeping lives in its own file (kept out of cloud backup), so
         // clearing settings alone would leave a stale "already shown today" / snooze behind.
         runCatching {
@@ -845,6 +848,8 @@ object BackupManager {
         runCatching { context.cacheDir.resolve("undo_restore.json").delete() }
         // The last research export written for sharing (subject names, device model, every review's timing).
         runCatching { context.cacheDir.resolve("exports").deleteRecursively() }
+        // Long texts the topic form kept aside across a rotation (found 2027-01-01: they outlived the topics).
+        runCatching { com.example.ui.add.DraftTextSaver.dir(context).deleteRecursively() }
         runCatching { com.example.notifications.TodayRefresh.afterChange(context) }
     }
 
@@ -860,6 +865,13 @@ object BackupManager {
     private fun isRealDate(millis: Long): Boolean = millis != 0L && millis > YEAR_1900
 
     private const val YEAR_1900 = -2_208_988_800_000L
+
+    /** A setting that must be a whole number; null for anything else the file holds there (a word, 7.5). */
+    private fun JSONObject.wholeOrNull(key: String): Long? = when (val value = opt(key)) {
+        is Long -> value
+        is Double -> value.takeIf { it == kotlin.math.floor(it) && kotlin.math.abs(it) < 1e15 }?.toLong()
+        else -> null
+    }
 
     private fun JSONObject.strOrNull(key: String): String? = if (isNull(key)) null else optString(key)
     private fun JSONObject.longOrNull(key: String): Long? = if (isNull(key)) null else optLong(key)

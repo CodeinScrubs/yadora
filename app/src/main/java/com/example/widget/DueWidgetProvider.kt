@@ -58,7 +58,7 @@ class DueWidgetProvider : AppWidgetProvider() {
 
         internal fun render(context: Context, mgr: AppWidgetManager, ids: IntArray) {
             val app = context.applicationContext as? com.example.MedReviewApplication ?: return
-            // Today's plan (DailyPlan): the count "Start review" loads, not every due row.
+            // Today's plan (DailyPlan): the same share Today and the reminder count, not every due row.
             val plan = kotlinx.coroutines.runBlocking { app.todayPlan() }
             val due = plan.size
 
@@ -85,8 +85,7 @@ class DueWidgetProvider : AppWidgetProvider() {
                 // SINGLE_TOP (not CLEAR_TASK): reuse a running MainActivity via onNewIntent
                 // instead of destroying whatever the user had open.
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                // One-tap studying: when reviews are waiting, the widget goes straight into the
-                // review session instead of just opening the app.
+                // When reviews are waiting a tap opens Today, whatever screen was open: that is where the learner picks.
                 if (due > 0) putExtra("open_review", true)
                 putExtra(com.example.MainActivity.EXTRA_OPENED_FROM, "widget")
             }

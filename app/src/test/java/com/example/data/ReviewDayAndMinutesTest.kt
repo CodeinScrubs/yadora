@@ -150,7 +150,7 @@ class ReviewDayAndMinutesTest {
 
         val events = db.eventLogDao().getAll()
         val trace = events.single { it.type == RecomputedPredictions.DATE_EVENT }
-        assertEquals("log=${middle.id} upto=${last.id} from=$t1 to=$moved", trace.detail)
+        assertEquals("log=${middle.id} upto=${last.id} from=$t1 to=$moved zone=${java.time.ZoneId.systemDefault().id}", trace.detail)
         assertFalse("no rating was corrected", events.any { it.type == RecomputedPredictions.EVENT })
         assertEquals("the moved review's own prediction and every later one were recomputed",
             setOf(middle.id, last.id), RecomputedPredictions.ids(after, db.eventLogDao().getCorrectionEvents()))

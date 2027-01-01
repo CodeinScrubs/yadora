@@ -17,7 +17,7 @@ import com.example.data.local.entity.ReviewLogEntity
  * (`upto`), in the same transaction, and saved order decides; an event without it falls back to the clock. Corrections
  * made before the event existed cannot be seen.
  *
- * A corrected DAY (REVIEW_DATE_CORRECTED, 2026-10-09: "log=<id> upto=<id> from=<ms> to=<ms>") recomputes the corrected
+ * A corrected DAY (REVIEW_DATE_CORRECTED, 2026-10-09: "log=<id> upto=<id> from=<ms> to=<ms> zone=<id>") recomputes the corrected
  * review's own prediction as well, since its gap changed, so its range starts at the corrected log itself.
  *
  * A merge moves a topic's logs to the topic that absorbs it, and the event keeps the old topic's id, so a correction

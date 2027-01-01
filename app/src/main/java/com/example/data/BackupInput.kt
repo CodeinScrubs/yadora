@@ -106,15 +106,13 @@ internal class BackupInput(private val limits: Limits = Limits()) {
     private fun integerField(name: String): Boolean = when (name) {
         "id", "unitId", "studyUnitId", "subjectId", "systemId", "parameterSetId", "comparedWithSetId",
         "createdAt", "updatedAt", "studiedAt", "lastReviewedAt", "nextReviewAt", "deferredUntil", "modelDueAt",
-        "deletedAt", "understandingDueAt", "activatedAt", "retiredAt", "reviewedAt", "loggedAt", "at", "reviewDurationMs",
-        "exam_date" -> true
+        "deletedAt", "understandingDueAt", "activatedAt", "retiredAt", "reviewedAt", "loggedAt", "at", "reviewDurationMs" -> true
         else -> false
     }
 
     private fun countField(name: String): Boolean = when (name) {
         "studyMinutes", "reviewCount", "lapseCount", "questionsCorrect", "questionsTotal", "keyPointsTotal",
-        "keyPointsRecalled", "wasImportantAtReview", "availableReviews", "trainReviews", "testReviews",
-        "reminder_hour", "reminder_minute" -> true
+        "keyPointsRecalled", "wasImportantAtReview", "availableReviews", "trainReviews", "testReviews" -> true
         else -> false
     }
 
@@ -151,7 +149,14 @@ internal class BackupInput(private val limits: Limits = Limits()) {
         return name
     }
 
-    fun record(reader: JsonReader): JSONObject {
+    /**
+     * The preferences, each value as the file holds it: one that is not of its setting's kind goes back to that setting's
+     * default (BackupManager), and must not cost the learner their whole restore. The reminder time and the exam date were
+     * still checked here as if they were a topic's dates, and refused the file (found 2027-01-01).
+     */
+    fun settings(reader: JsonReader): JSONObject = record(reader, strictNumbers = false)
+
+    fun record(reader: JsonReader, strictNumbers: Boolean = true): JSONObject {
         // All Yadora backup rows, including preferences, have scalar fields. Do not materialize
         // unknown subtrees into a JSONObject. Unknown top-level sections are streamed past.
         val row = JSONObject()
@@ -164,7 +169,7 @@ internal class BackupInput(private val limits: Limits = Limits()) {
             require(reader.peek() != JsonToken.BEGIN_ARRAY && reader.peek() != JsonToken.BEGIN_OBJECT) {
                 "Nested backup field"
             }
-            var value = scalar(reader, name)
+            var value = if (strictNumbers) scalar(reader, name) else with(JsonStreams) { reader.readValue() }
             if (value is String) {
                 textBytes += utf8Size(value)
                 limits.recordText(textBytes, withAppWords = true)

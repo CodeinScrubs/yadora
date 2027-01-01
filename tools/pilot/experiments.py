@@ -390,7 +390,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--seeds", type=int, default=6)
-    ap.add_argument("--only", help="comma list: order,relearn,cap,maxivl,adaptive,headroom,calibration,stability")
+    ap.add_argument("--only", help="comma list: order,relearn,cap,maxivl,adaptive,headroom,calibration,stability; stability2 (section 8 "
+                         "again on paired seeds, one world at a time: YADORA_STAB_WORLD, YADORA_STAB_SLOPES) runs only when named")
     args = ap.parse_args()
     seeds = 2 if args.quick else args.seeds
     days = 180 if args.quick else 365

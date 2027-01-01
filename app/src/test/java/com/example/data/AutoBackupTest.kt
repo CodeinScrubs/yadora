@@ -210,6 +210,14 @@ class AutoBackupTest {
         assertTrue(f.names().contains("yadora_partial_2026-09-24_210000_$owner.json"))
     }
 
+    @Test fun `a folder that cannot be listed afterwards does not turn a finished backup into a failure`() = runBlocking {
+        val dir = kotlin.io.path.createTempDirectory("yadora-autobackup").toFile()
+        val f = object : DirFolder(dir) { override fun list(): List<AutoBackup.Folder.Entry> = throw java.io.IOException("offline") }
+        val outcome = AutoBackup.writeInto(f, owner, t0, 1) { it.write("whole".toByteArray()) }
+        assertEquals(AutoBackup.Outcome.Written(AutoBackup.fileName(t0, owner)), outcome)
+        assertEquals("whole", dir.resolve(AutoBackup.fileName(t0, owner)).readText())
+    }
+
     @Test fun `a folder that cannot rename gets the backup under its real name`() = runBlocking {
         val f = object : DirFolder(kotlin.io.path.createTempDirectory("yadora-autobackup").toFile()) {
             override fun canRename(entry: AutoBackup.Folder.Entry) = false

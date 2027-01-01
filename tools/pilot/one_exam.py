@@ -15,7 +15,7 @@ Model. Everything that decides an interval is the app's own rule, transcribed in
     to max_new a day) until the whole syllabus has been studied once, then spare time on Review ahead (weakest
     predicted recall first). --caps limits the share of the day due reviews may take BEFORE new topics (1.0 = reviews
     first); what the cap held back is reviewed after the new topics, with whatever is left. In the app that split is
-    the daily limit, and doing the day's new material before "Review more anyway";
+    the daily limit, and doing the day's new material before the reviews listed below today's share;
   * the retention target can differ before and after the syllabus is complete (r1, r2); r1 == r2 is a flat target;
   * true memory is FSRS-6 with time dilated by k (k < 1 forgets faster), and ratings are honest;
   * the exam score is the mean recall on the last day over ALL N topics, a topic never studied counting 0: what a

@@ -26,9 +26,13 @@ a get-state >/dev/null 2>&1 || { echo "device $SERIAL is not connected (see: adb
 dump() { a shell uiautomator dump /sdcard/yadora_ui.xml >/dev/null 2>&1; a pull /sdcard/yadora_ui.xml "$OUT/ui.xml" >/dev/null 2>&1; }
 find_node() { python "$HERE/ui_find.py" "$OUT/ui.xml" "$1"; }
 tap() { a shell input tap $(echo "$1" | cut -d' ' -f1-2); }
+# The reminder itself. Since 2026-10-09 it comes with one notification per topic of today's share, on a channel of their
+# own (yadora_topics_*), and the first notification of the package can be one of those.
+records() { a shell dumpsys notification --noredact | tr -d '\r'; }
 yadora_notification() {
-  a shell dumpsys notification --noredact | tr -d '\r' | grep -A60 "pkg=$PKG" | grep -E "android.title=|android.text=" | head -2
+  records | awk -v pkg="pkg=$PKG " '/NotificationRecord\(/ { mine = index($0, pkg) && /channel=medreview/ } mine && /android\.(title|text)=/' | head -2
 }
+topic_notifications() { records | grep "NotificationRecord(" | grep "pkg=$PKG " | grep -c "channel=yadora_topics"; }
 
 a shell input keyevent KEYCODE_WAKEUP
 # Force-stop clears any notification the app already posted, so whatever appears below is new.
@@ -71,6 +75,8 @@ for _ in $(seq 1 24); do
   sleep 5
 done
 echo "${POSTED:-NO NOTIFICATION WAS POSTED}"
+sleep 6 # the topics follow the reminder, a few a second
+echo "today's share beside it: $(topic_notifications) notifications (one per topic, and their group)"
 
 echo "=== crashes ==="
 a logcat -d -b crash | tr -d '\r' | head -8

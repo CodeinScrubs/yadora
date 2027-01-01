@@ -143,10 +143,8 @@ def test_intervals_match_app_ladder():
 
 
 if __name__ == "__main__":
-    test_forgot_interval_always_uses_relearning_step()
-    test_goldens()
-    test_kotlin_random()
-    test_versioned_fuzz_matches_independent_kotlin_cases()
-    test_calibration_recovers_planted_scale()
-    test_intervals_match_app_ladder()
+    # Every test in this file, in order: a hand-kept list could leave one out without a word.
+    for name, test in list(globals().items()):
+        if name.startswith("test_"):
+            test()
     print("all checks passed")

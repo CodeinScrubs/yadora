@@ -72,5 +72,6 @@ class PersianDateTest {
         assertEquals("×۰٫۸۱", PersianDate.faDigits("×0.81"))
         assertEquals("a full stop is not a decimal point", "مرور ۳.", PersianDate.faDigits("مرور 3."))
         assertEquals("۱۴۰۵/۰۷/۰۵ ۰۹:۳۰", PersianDate.faDigits("1405/07/05 09:30"))
+        assertEquals("a version is not a decimal number", "۱.۱.۳", PersianDate.faVersion("1.1.3"))
     }
 }

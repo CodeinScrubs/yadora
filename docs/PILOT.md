@@ -262,6 +262,13 @@ These are controlled synthetic checks of the uncertainty calculation, not eviden
 The "next" event follows saved log ids; a first-study exposure or a legacy-model event is not skipped
 to create an artificial pair, and a prediction recomputed after a correction is not eligible.
 
+Weight concentration matters as well as raw cluster count: 40 topics in each method can still mean only about
+1.08 effective topics per arm if one topic contributes 1,000 reviews and the others one each. A fixed-seed
+1,000-run null experiment produced 298 false LOOK results with the raw-count guard; the concentration guard
+withholds all those intervals (zero LOOK). This is refusal of insufficient evidence, not demonstrated 95% coverage.
+The Kish index (sum weights)^2 / sum weights^2 is a concentration diagnostic, not a power/sample-size estimate.
+The same guard protects the calibration-gap interval; observed point estimates remain unchanged.
+
 ## Optional: a direct retention check at week 8
 
 This is the closest the pilot can come to the twin quiz without a control group. It happens outside the app:
@@ -310,10 +317,3 @@ file, with this prompt:
 | week 2 | first export from everyone → `analyze.py` → fix any D1 bug, fix the settings of any phone the reminder table in §3 flags, reply to confusion |
 | weeks 3–8 | normal use; no setting changes |
 | week 8 | final export, optional retention check, full analysis, simulation on fitted weights |
-
-Weight concentration matters as well as raw cluster count: 40 topics in each method can still mean only about
-1.08 effective topics per arm if one topic contributes 1,000 reviews and the others one each. A fixed-seed
-1,000-run null experiment produced 298 false LOOK results with the raw-count guard; the concentration guard
-withholds all those intervals (zero LOOK). This is refusal of insufficient evidence, not demonstrated 95% coverage.
-The Kish index (sum weights)^2 / sum weights^2 is a concentration diagnostic, not a power/sample-size estimate.
-The same guard protects the calibration-gap interval; observed point estimates remain unchanged.

@@ -69,7 +69,8 @@ echo "=== reminders armed ==="
 a shell dumpsys alarm | tr -d '\r' | grep -A3 "$PKG" | grep -E "tag=|origWhen|exactAllowReason" | head -12
 
 echo "=== notification channels ==="
-a shell dumpsys notification | tr -d '\r' | grep -oE "NotificationChannel\{mId='medreview[^']*', mName=[^,]*, [^,]*, mImportance=[0-9]" | sort -u
+# medreview_*: the reminder and the alarm. yadora_topics_*: one notification per topic of today's share, without a sound.
+a shell dumpsys notification | tr -d '\r' | grep -oE "NotificationChannel\{mId='(medreview|yadora)[^']*', mName=[^,]*, [^,]*, mImportance=[0-9]" | sort -u
 
 echo "=== WorkManager jobs ==="
 a shell dumpsys jobscheduler | tr -d '\r' | grep -E "JOB .*$PKG|$PKG.*RUNNABLE|$PKG.*WAITING" | head -4

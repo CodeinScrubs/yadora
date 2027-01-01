@@ -45,13 +45,14 @@ code problem. Delete the entry the error names from `~/.gradle/caches/build-cach
 test fails in setup with "Failed to interact with raw FileDescriptor internals".
 
 **Device testing:** `adb` is at `%LOCALAPPDATA%/Android/Sdk/platform-tools/adb.exe` (not on PATH).
-The user's Samsung Galaxy A52s (Android 14) was the test device until 2026-10-10. **Since then it holds the owner's
-REAL study data**: the 1.1 release, signed with the upload key (the build uploaded to Cafe Bazaar, archived with its R8
-`mapping.txt` in `F:/yadora-releases/1.1-vc4`), installed fresh for the owner's own studying. Nothing destructive on it
-any more: no uninstall, clear data, restore, "Delete all data", seed backups, test reminders or settings changes, and no
-installing another build over it (a debug-signed one cannot even install over the release key). Read-only checks only
-(`dumpsys`, the app's own exports the owner makes), and ask first. The release is not debuggable, so `run-as` does not
-work on it. Anything that writes belongs on an emulator. Reboot, Doze and clock-change tests belong on the emulator (AVD
+The user's Samsung Galaxy A52s (Android 14) was the test device until 2026-10-10, then held the owner's own library on the
+1.1 release, signed with the upload key (the build uploaded to Cafe Bazaar, archived with its R8 `mapping.txt` in
+`F:/yadora-releases/1.1-vc4`). On 2027-01-02 the owner gave it back for testing (the data backed up on the PC first) and it
+runs a debug-signed 1.1.3 with that library restored. **Once the owner installs a build signed with the upload key it holds
+REAL study data again**: then nothing destructive on it (no uninstall, clear data, restore, "Delete all data", seed backups,
+test reminders or settings changes), read-only checks only (`dumpsys`, the app's own exports the owner makes), and ask
+first. A debug-signed build cannot install over the release key, nor the other way round. The release is not debuggable, so
+`run-as` does not work on it. Anything that writes belongs on an emulator. Reboot, Doze and clock-change tests belong on the emulator (AVD
 `Medium_Phone_API_36.1`). Unit tests cannot prove reminder or alarm behaviour — only a device can.
 
 Verified on hardware 2026-09-13 (build 1.1 / 4, AGP 9.4.0): on the Samsung (Android 14) an in-place
@@ -234,9 +235,9 @@ the run, so regenerate it the day you use it (`--tests "com.example.data.DeviceS
 - `namespace = "com.example"` — deliberately kept; internal names
   (`medreview_db`, `medreview_settings`, channel ids) are intentionally NOT
   renamed. Cosmetic churn only; skip it.
-- Version: `versionName` is the public string (currently "1.1.2"); bump
-  `versionCode` by 1 for every store upload (currently 6; 4 is the 1.1 on Cafe Bazaar and on the owner's phone, 5 the 1.1.1
-  of 2026-12-22, which nobody is known to have signed).
+- Version: `versionName` is the public string (currently "1.1.3"); bump
+  `versionCode` by 1 for every store upload (currently 7; 4 is the 1.1 on Cafe Bazaar and on the owner's phone, 5 and 6 the
+  1.1.1 and 1.1.2 of December 2026, which nobody is known to have signed).
 
 ## Architecture
 
@@ -316,8 +317,8 @@ These were decided deliberately. Re-suggesting them wastes a session:
   learner swiped the chart. Scrolling and zoom are off, x is labelled by day of month (the learner's calendar and
   digits, every other day), retention is a straight line on a fixed 0–100% axis, review counts are bars on a whole-number
   step. The retention chart draws ONLY days that had recall reviews (`retentionEntries`, 2026-12-27); it used to repeat the
-  last rate on later days without a review, each with a dot. After any Vico or Compose change, look at both charts on a
-  phone.
+  last rate on later days without a review, each with a dot. The day labels carry no padding of their own, or today's
+  reads "…" on a 320 dp phone (2027-01-01). After any Vico or Compose change, look at both charts on a phone.
 - **Colours follow the APP's theme, not the phone's** (`isAppInDarkTheme`, 2026-10-02). Settings → Theme & colors can
   choose Light or Dark against the phone's own mode. The rating, overdue and strength-bar palettes asked
   `isSystemInDarkTheme()`, so Light chosen on a phone in dark mode drew dark-palette buttons, a pale "OVERDUE" label and
@@ -329,11 +330,15 @@ These were decided deliberately. Re-suggesting them wastes a session:
   scrim there, and the navigation bar kept the colour edge-to-edge chose from the phone's mode, so a dark app on a light
   Android 8 phone showed white icons on a light bar; the theme now sets the app's own scrim on API 26–28
   (`navigationBarScrimBeforeQ`). The full-screen alarm is edge-to-edge too, so its status bar is its own background:
-  on Android 8 it was black, and a light theme's dark icons vanished in it.
-- **Digits follow the interface language, dates the calendar setting** (2026-09-27). `AppDate.date/dateTime/weekdayDate`
-  take a REQUIRED `persianDigits` (the Persian interface): Jalali dates used to print Latin digits beside Persian ones.
-  An English interface on the Jalali calendar keeps Latin digits. `PersianDate.faDigits` also turns a decimal point
-  between two digits into the Persian separator "٫" ("۱۱٫۲ روز", "×۰٫۸۱").
+  on Android 8 it was black, and a light theme's dark icons vanished in it. A topic's STATE has one colour everywhere, and
+  it asks the app's theme too (`memoryStateColor`, 2027-01-01).
+- **Words and digits follow the interface language, dates the calendar setting** (2026-09-27). `AppDate.date/dateTime/
+  weekdayDate` take the interface's `languageCode`, REQUIRED: Jalali dates used to print Latin digits beside Persian ones,
+  and until 2027-01-01 a Gregorian date read English on a German or Persian screen ("Mar 05, 2027"). An English interface
+  on the Jalali calendar keeps Latin digits. `PersianDate.faDigits` also turns a decimal point between two digits into the
+  Persian separator "٫" ("۱۱٫۲ روز", "×۰٫۸۱"). Lists sort by the language's own alphabet (`inAlphabeticalOrder`: code points
+  put پ چ ژ گ ی after every other letter, and Ä after Z). One Persian word for a subject, درس, and for the Forgot button,
+  فراموشی, in the app and the participant guide.
 - **Screens with text fields take the keyboard's height** (`.consumeWindowInsets(padding).imePadding()` on the
   Review, Add/Edit and Settings content, 2026-09-26). The activity is edge-to-edge, so the keyboard covers the
   window instead of resizing it, and without this a focused field near the bottom (a question score, the notes)
@@ -505,7 +510,9 @@ These were decided deliberately. Re-suggesting them wastes a session:
   history. FIXED 2026-10-04 without a schema change: every replay (a correction, the move onto a new weight set, the
   personal model's training data) reads back each FSRS-6 recall's own stored day count (`MedScheduler.storedModelDays`,
   `replayElapsedDays`; a merged history is still counted again, since its copies' counts run from their own reviews),
-  and TIME_ZONE events record the phone's zone, so `analyze.py` counts each review in the zone it was made in. The
+  and TIME_ZONE events record the phone's zone, so `analyze.py` counts each review in the zone it was made in: since
+  2027-01-01 the zone its forecast names, or the zone in which a correction moved its day (`count_zones`), because a
+  review dated back to before a journey was counted where it was SAVED and read as a mismatch. The
   live rule is unchanged: a review counts its days in the zone the phone is in then. A clock set BACK between two
   reviews no longer reorders a replay (saved order since 2026-10-03, entry "A topic's history is walked in the order
   it was saved").
@@ -616,8 +623,11 @@ These were decided deliberately. Re-suggesting them wastes a session:
   the history is cut in time into five chunks, each of the last four is predicted by a fit on the reviews
   before it (`FOLDS`), and the pooled per-review log loss must beat the weights in use with a one-sided
   paired z of at least `Fsrs6Optimizer.ACCEPT_Z` (2.33: a nominal one-sided 1% if every review were
-  independent; the fit is repeated, so the real rate of adopting a worse set is NOT established — 0 in 40 below
-  has a 95% upper bound of about 7%). Reviews of one topic turned out NOT to matter here: their held-out log-loss
+  independent). The fit is REPEATED, so what counts is the chance over all looks: in two simulated years of about 25
+  refits each, 3 of 200 learners the defaults describe had their model changed (1.5%, 95% interval 0.5 to 4.3%), each time
+  to shorter intervals, and 5 of 200 generous raters; all 100 strong departures were found within a year, and of 100
+  moderate ones 4 within a year and 72 within two (`RefitCadenceStudyTest`, docs/SENSITIVITY.md, 2027-01-01). For real
+  learners the rate is not established (issue #48). Reviews of one topic turned out NOT to matter here: their held-out log-loss
   differences barely move together (design effect median 0.97, measured 2026-10-03), so a topic-clustered z reaches
   the same verdict every time, and `Fsrs6OptimizerGateTest` pins it. Measured by `Fsrs6OptimizerGateTest`:
   a learner the defaults describe was adopted 0 times in 40 refits; moderate departures 0 in 10 (once
@@ -1172,8 +1182,8 @@ These were decided deliberately. Re-suggesting them wastes a session:
     +0.1 to +0.3 (heavy load, 8 paired seeds). Still a trade-off like the difficulty-adaptive target: the
     owner's call, ideally with pilot data.
   - **No outcome can be guaranteed.** Even an identical twin with identical time loses some exams by the luck of
-    which topics are asked (it scores lower than the disciplined no-app twin on about 6% of 100-question exams and
-    ties on 4%), and a different student can study more, start ahead or review better. Never claim a guaranteed
+    which topics are asked (it scores lower than the disciplined no-app twin on about 7.5% of 100-question exams and
+    ties on 5%), and a different student can study more, start ahead or review better. Never claim a guaranteed
     score; MARKETING.md applies.
 - **Five more outside reports, 2026-09-28: what was real, what changed, what did not** (each item checked against
   the code; every fix has a test that fails without it).
@@ -1223,7 +1233,7 @@ These were decided deliberately. Re-suggesting them wastes a session:
     relearn step (one report re-ran it at equal modeled cost: within noise).
   - **Not true:** "the Yadora twin scores higher with certainty, 100%" and "every minute studied is retained 2x"
     (a simulation is not proof; by which topics are asked, the twin scores lower than the disciplined no-app twin on
-    about 6% of 100-question exams and ties on 4%); "the core sits exactly on the Pareto frontier, no inefficient formula exists" (the
+    about 7.5% of 100-question exams and ties on 5%); "the core sits exactly on the Pareto frontier, no inefficient formula exists" (the
     same week found four real defects); "0.95 costs 2.45x the reviews, 0.97 4.5x" (a fixed-state interval ratio;
     the simulated yearly cost is 1.7x and 2.4x); the reason given for the 365-day cap, that the real brain outruns
     FSRS-6's tail after a year (the simulated memory IS FSRS-6; the three caps are within noise and 180 days scored
@@ -1344,7 +1354,7 @@ These were decided deliberately. Re-suggesting them wastes a session:
     drew nothing (a dot per day); `analyze.py` dying with UnicodeEncodeError on a redirected Windows console and
     refusing a Notepad-saved export (byte-order mark); `test_reminder.sh` not finding the Persian button; the
     personal set's grade order and never-lengthen (the personal-set entry); RESEARCH.md counting a tie as half a win
-    (strictly higher: 79%, 90% and 97% of 50-, 100- and 200-question exams; ties 10%, 4%, 1%), and its claim that
+    (strictly higher: 76%, 88% and 96% of 50-, 100- and 200-question exams; ties 11%, 5%, 1%), and its claim that
     correlated answers make the order more certain (it depends on how they correlate); this file calling the
     repository private.
   - **Kept, on purpose:** the same-day Hard collapse (the 6.3.1 pin); difficulty's linear damping that makes D = 10
@@ -1544,8 +1554,8 @@ These were decided deliberately. Re-suggesting them wastes a session:
     - an A/B test of a new rating wording inside the pilot (5–20 learners cannot test it);
     - per-topic interval caps (the aggregate never-lengthen rule is the owner's);
     - an ordinal likelihood, inverse-propensity weights and topic decomposition (tentative: pilot data first);
-    - anytime-valid e-values for the gate (the defaults' learner never comes near 2.33, highest z 0.84 in 40 refits,
-      and never-lengthen bounds what a false adoption could cost).
+    - anytime-valid e-values for the gate (the defaults' learner never came near 2.33 in 40 single fits, highest z 0.84;
+      over two years of repeated ones 3 of 200 did, 2027-01-01; never-lengthen bounds what a false adoption could cost).
 - **A tenth outside report, 2026-10-03: Codex's production audit (at 8bbffd0), its review of the researchers' answers (an
   88-row claim ledger), an engineering plan (ENG-01–09) and an independent mathematical review (C01–C10).** Every finding
   was checked against the current code and the reproducible ones re-run; each fix has a test that fails without it,
@@ -1979,6 +1989,41 @@ These were decided deliberately. Re-suggesting them wastes a session:
     the average quiz, and Yadora's weakest tenth is 3.8–6.5 points higher in all 32 seeds. Re-run here, same numbers. At a
     limit of 10 a day both reverse (+0.7 and −1.1, 16 seeds). So never claim a better average than a disciplined ladder: the claim is
     the weakest topics, and not needing the discipline.
+- **A production review, 2027-01-01 to 01-02** (the owner asked for everything still open to be taken care of, then connected
+  the Samsung: twelve weeks of real use as evidence). Every source file, the toolkit, the device scripts, CI and the docs were
+  read; about 67 findings, all small. No scheduling rule, policy version or schema changed. Version 1.1.3 (7).
+  - **A random-use test** (`data/RandomUseTest`): simulated learners do anything in any order (rate, also from an out-of-date
+    screen; Undo; "Not today"; the Edit screen's Save; corrections of an answer or a day; archive, trash, merge; weight sets;
+    a new target; journeys; a clock set back; a restore), and after every step the whole library must agree with itself and
+    nothing else may have moved. CI runs sixteen and replays their exports. `YADORA_RANDOM_SEEDS=from-to` runs others.
+  - **It found what reading had missed:** a replay keeps every recorded fact it does not change (the first study's day count,
+    the interval in force before a review), a study date moved on a rated topic moves the first log's recall figure with its
+    gap, and the toolkit counts a review's days in the zone it was made in. A correction that leaves the last review as it was
+    leaves the interval in force since then too: recomputed, a topic switched to Important took today's calibration, and one
+    switched off and on again under a higher target got its longer interval back (`ScheduleAfterEditTest`).
+  - **Reminders:** Dismiss and "Not today" did nothing (the ringer kept ringing) on a test reminder sent with reminders off;
+    alarm mode checks its own channel; no Snooze button while reminders are off (`ReminderActionsTest`).
+  - **Screens:** the "nth study" badge counted one too many for a topic first rated for an earlier day; "1 days", "1 Tage";
+    a subject typed with the other ی or ک became a second subject; the Library sorted پ چ ژ گ ی after every other letter;
+    Back in selection mode or the archive left the Library; "Select all" dropped topics chosen under an earlier search; the
+    merge and correction dialogs and Theme & colors scroll; Today's two cards scroll with the list; Progress and the exam
+    countdown follow midnight; "Strong" and "Learning" had one colour in the dark theme; German and Persian screens showed
+    English month names; switches, calendar days and language cards say their state to a screen reader.
+  - **Restore:** a damaged setting costs that setting, never the library behind it, and never wraps into another value.
+    "Delete all data" also ends automatic backup and deletes the private copies of half-written notes.
+  - **The repeated-refit study** (docs/SENSITIVITY.md): the gate entry above. The gate stays.
+  - **Recorders:** the time-zone, version and daily-load events are written together with their "already recorded" mark:
+    Android stopped the safety worker between the two and one journey was logged twice (`DailySnapshotTest`).
+  - **Twelve weeks on the owner's Samsung** (1.1; the first real evidence for D11): 166 reminder alarms on 83 of 83 days, all
+    exact, at most one second late, 5 in Doze, 15 in battery saver; after a time-zone change they followed the phone's local
+    time without doubles; a backup a day, pruned as designed; no crash; every rating replayed exactly. One evening's reminder
+    is missing with nothing at all logged until the next morning: most likely the phone was off, which cannot be proven.
+  - **Then 1.1.3 on the same phone** (R8 release, debug-signed; the owner no longer needed the data, which was backed up
+    first): first start in Persian arms both reminders exact; the real library restored with its research id; the buttons of
+    four long-overdue topics matched `yadora_model.py` to the day; Forgot, Easy for yesterday, Hard, 60+ minutes and
+    Undo; list and notifications in step; 13 of 13 logs replayed, and the calibration scale recomputed to ten decimals.
+    Gotcha: in alarm mode the reminder stays as a pop-up over the top 365 px of an unlocked phone; a scripted tap there
+    hits its buttons ("Review" opens Today) while `uiautomator dump` still shows the app underneath.
 - Exact alarms: ONLY `SCHEDULE_EXACT_ALARM` is declared (user-grantable; inexact
   fallback + Reminder Health + permission-regrant receiver handle denial).
   `USE_EXACT_ALARM` was removed 2026-07 per Play policy (declare one, not both).

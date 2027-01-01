@@ -132,7 +132,7 @@ private fun AutoBackupCard(language: String, useJalali: Boolean, refresh: Int) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     if (lastOkAt > 0L) t("آخرین پشتیبان: ", "Letzte Sicherung: ", "Last backup: ") +
-                        com.example.ui.i18n.AppDate.dateTime(useJalali, lastOkAt, language == "fa")
+                        com.example.ui.i18n.AppDate.dateTime(useJalali, lastOkAt, language)
                     else t("هنوز پشتیبانی ساخته نشده.", "Noch keine Sicherung.", "No backup yet."),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -271,6 +271,7 @@ private fun SwitchRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit, cont
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .toggleable(value = checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onCheckedChange),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -428,7 +429,7 @@ fun SettingsScreen(onBack: () -> Unit, onLanguageChange: (String) -> Unit = {}, 
             onDismissRequest = { confirmUndoRestore = false },
             title = { Text(when (language) { "fa" -> "برگرداندن کتابخانهٔ قبلی؟"; "de" -> "Vorherige Bibliothek zurückholen?"; else -> "Bring back the previous library?" }) },
             text = {
-                val whenItRan = com.example.ui.i18n.AppDate.dateTime(useJalali, beforeRestore.at, language == "fa")
+                val whenItRan = com.example.ui.i18n.AppDate.dateTime(useJalali, beforeRestore.at, language)
                 Text(when (language) {
                     "fa" -> "کتابخانه و تنظیماتی که پیش از بازیابیِ $whenItRan داشتی جای داده‌های فعلی را می‌گیرد. هر چه بعد از آن بازیابی ثبت کرده‌ای کنار می‌رود، اما از آن هم یک نسخه نگه داشته می‌شود."
                     "de" -> "Die Bibliothek und die Einstellungen von vor der Wiederherstellung am $whenItRan ersetzen die jetzigen Daten. Was du seitdem eingetragen hast, wird ersetzt, aber auch davon bleibt eine Kopie."
@@ -986,6 +987,7 @@ fun SettingsScreen(onBack: () -> Unit, onLanguageChange: (String) -> Unit = {}, 
                     alarmEnabled = it
                     sharedPrefs.edit { putBoolean("alarm_enabled", it) }
                     if (it) NotificationScheduler.createAlarmChannel(context)
+                    permissionRefresh++ // the reminder now goes to the other channel: check that one
                 }) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(if (language == "fa") "زنگ مثل ساعت زنگ‌دار" else if (language == "de") "Wie ein Wecker klingeln" else "Ring like an alarm clock", style = MaterialTheme.typography.bodyLarge)
@@ -1007,6 +1009,7 @@ fun SettingsScreen(onBack: () -> Unit, onLanguageChange: (String) -> Unit = {}, 
                     SwitchRow(checked = alarmSilenced, onCheckedChange = {
                         alarmSilenced = it
                         sharedPrefs.edit { putBoolean("alarm_silenced", it) }
+                        permissionRefresh++
                         // Stop anything ringing right now, so the switch takes effect instantly.
                         if (it) runCatching { com.example.notifications.AlarmRingActivity.dismissActive() }
                     }) {
@@ -1232,7 +1235,7 @@ fun SettingsScreen(onBack: () -> Unit, onLanguageChange: (String) -> Unit = {}, 
                                             // not tell the user which button is the good one. Since
                                             // 2026-10-09 an overall judgement after the review, with one
                                             // fixed point: Forgot = most of it was gone on coming back.
-                                            "fa" -> "بعد از مرور، با قضاوت کلی خودت امتیاز بده: چقدر یادت مانده بود، الان چقدر مسلطی و مبحث چقدر سنگین است. فقط یک جواب ثابت است: «فراموش کردم» یعنی وقتی سراغ مبحث آمدی بیشترش رفته بود، حتی اگر بعد از خواندن خوب بلدی. برنامه‌ریزی از همین جواب یاد می‌گیرد، پس هر وقت درست است بزنش؛ این وصف حافظهٔ توست، نه خودت.\n• فراموشی: وقتی سراغش آمدم بیشترش رفته بود.\n• سخت: جاهای خالی جدی، یا مبحثی سنگین و حفظی؛ زودتر برمی‌گردد.\n• خوب: بیشترش یادم بود، فقط خلأهای جزئی.\n• آسان: کامل و مسلط بودم؛ چیز تازه‌ای نبود.\nاگر تست زدی، نتیجهٔ تست‌ها بهترین راهنمای توست."
+                                            "fa" -> "بعد از مرور، با قضاوت کلی خودت امتیاز بده: چقدر یادت مانده بود، الان چقدر مسلطی و مبحث چقدر سنگین است. فقط یک جواب ثابت است: «فراموشی» یعنی وقتی سراغ مبحث آمدی بیشترش رفته بود، حتی اگر بعد از خواندن خوب بلدی. برنامه‌ریزی از همین جواب یاد می‌گیرد، پس هر وقت درست است بزنش؛ این وصف حافظهٔ توست، نه خودت.\n• فراموشی: وقتی سراغش آمدم بیشترش رفته بود.\n• سخت: جاهای خالی جدی، یا مبحثی سنگین و حفظی؛ زودتر برمی‌گردد.\n• خوب: بیشترش یادم بود، فقط خلأهای جزئی.\n• آسان: کامل و مسلط بودم؛ چیز تازه‌ای نبود.\nاگر تست زدی، نتیجهٔ تست‌ها بهترین راهنمای توست."
                                             "de" -> "Bewerte nach der Wiederholung mit deinem Gesamteindruck: was noch da war, wie gut du es jetzt kannst, wie schwer das Thema ist. Eine Antwort steht fest: Vergessen heißt, das meiste war weg, als du wieder angefangen hast, auch wenn du es nach dem Lesen gut kannst. Daraus lernt der Zeitplan, also wähle es immer, wenn es stimmt. Es beschreibt dein Gedächtnis, nicht dich.\n• Vergessen: Beim Wiederanfangen war das meiste weg.\n• Schwer: Echte Lücken, oder ein schweres, lernintensives Thema; es kommt früher zurück.\n• Gut: Das meiste wusste ich noch, nur kleine Lücken.\n• Leicht: Sicher und vollständig; nichts war neu.\nWenn du Fragen beantwortet hast, ist dein Ergebnis der beste Anhaltspunkt."
                                             else -> "Rate after the review, with your overall judgement: what was still there, how well you know it now, how heavy the topic is. One answer is fixed: Forgot means most of it was gone when you came back to the topic, even if you know it well after reading. It is the answer the schedule learns from, so give it whenever it is true; it describes your memory, not you.\n• Forgot: most of it was gone when I came back.\n• Hard: real gaps, or a heavy, memorization-dense topic; it comes back sooner.\n• Good: I remembered most of it, with only small gaps.\n• Easy: I knew it thoroughly; nothing felt new.\nIf you did questions, your score is the best guide."
                                         },
@@ -1336,7 +1339,7 @@ fun SettingsScreen(onBack: () -> Unit, onLanguageChange: (String) -> Unit = {}, 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = if (examDate <= 0L) (if (language == "fa") "بدون تاریخ" else if (language == "de") "Kein Datum gesetzt" else "No date set")
-                               else com.example.ui.i18n.AppDate.date(useJalali, examDate, language == "fa"),
+                               else com.example.ui.i18n.AppDate.date(useJalali, examDate, language),
                         style = MaterialTheme.typography.bodyLarge
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1487,7 +1490,7 @@ fun SettingsScreen(onBack: () -> Unit, onLanguageChange: (String) -> Unit = {}, 
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            if (language == "fa") "نسخهٔ " + com.example.ui.i18n.PersianDate.faDigits(com.example.BuildConfig.VERSION_NAME)
+                            if (language == "fa") "نسخهٔ " + com.example.ui.i18n.PersianDate.faVersion(com.example.BuildConfig.VERSION_NAME)
                             else "Version " + com.example.BuildConfig.VERSION_NAME,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant

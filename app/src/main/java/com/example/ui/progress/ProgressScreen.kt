@@ -29,7 +29,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 
 import com.example.data.repository.MedReviewRepository
-import com.example.ui.theme.HighYieldOrange
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -45,7 +44,8 @@ import com.patrykandpatrick.vico.core.entry.ChartEntryModel
 import com.patrykandpatrick.vico.compose.axis.horizontal.rememberBottomAxis
 import com.patrykandpatrick.vico.compose.axis.vertical.rememberStartAxis
 
-data class SubjectDifficulty(val name: String, val strong: Int, val weak: Int)
+/** A subject's topics by memory state: Strong, and every other state (a new topic is not a weak one). */
+data class SubjectStrength(val name: String, val strong: Int, val notYetStrong: Int)
 
 @Suppress("UNCHECKED_CAST")
 class ProgressViewModelFactory(private val repository: MedReviewRepository) : ViewModelProvider.Factory {
@@ -135,14 +135,12 @@ class ProgressViewModel(repository: MedReviewRepository) : ViewModel() {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), entryModelOf(listOf(FloatEntry(0f, 0f))))
         
-    val subjectDifficultyData = kotlinx.coroutines.flow.combine(repository.activeUnits, repository.allSubjects) { units, subjects ->
+    val subjectStrengthData = kotlinx.coroutines.flow.combine(repository.activeUnits, repository.allSubjects) { units, subjects ->
         units.groupBy { it.subjectId }.mapNotNull { (subjectId, list) ->
-            if (subjectId == null) return@mapNotNull null
-            val subName = subjects.find { it.id == subjectId }?.name ?: "Unknown"
+            val subName = subjects.find { it.id == subjectId }?.name ?: return@mapNotNull null // no subject, no row
             val strong = list.count { it.state == "Strong" }
-            val weak = list.count { it.state == "New" || it.state == "Learning" || it.state == "NeedsRelearn" || it.state == "Building"}
-            SubjectDifficulty(subName, strong, weak)
-        }.sortedByDescending { it.strong + it.weak }
+            SubjectStrength(subName, strong, notYetStrong = list.size - strong)
+        }.sortedByDescending { it.strong + it.notYetStrong }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val activeUnits = repository.activeUnits
@@ -212,7 +210,7 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
     val growthProgress by viewModel.growthProgress.collectAsStateWithLifecycle()
     val retentionData by viewModel.retentionChartData.collectAsStateWithLifecycle()
     val consistencyData by viewModel.consistencyChartData.collectAsStateWithLifecycle()
-    val subjectDifficultyData by viewModel.subjectDifficultyData.collectAsStateWithLifecycle()
+    val subjectStrengthData by viewModel.subjectStrengthData.collectAsStateWithLifecycle()
     val calibration by viewModel.calibrationStats.collectAsStateWithLifecycle()
     val memoryModel by viewModel.memoryModelStatus.collectAsStateWithLifecycle()
     
@@ -224,6 +222,8 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
     val useJalali = com.example.ui.i18n.LocalUseJalali.current
     val tabTitles = if (isFarsiLanguage) listOf("نمای کلی", "تقویم مرور") else if (strings.languageCode == "de") listOf("Überblick", "Kalenderplan") else listOf("Overview", "Calendar Plan")
 
+    // Drawn again when the date changes: the Calendar Plan and the countdown below count from today.
+    val todayStart = com.example.ui.rememberStartOfToday()
     // Exam countdown text computed in composable scope (LocalContext can't be read inside LazyColumn items).
     val examCtx = LocalContext.current
     val examCountdownText = run {
@@ -346,22 +346,25 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
                             modifier = Modifier.padding(16.dp).fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // "Needs relearn" is a memory state, not an error → warm sienna, not alarm-red.
-                            val relearnColor = com.example.ui.theme.ratingTone(com.example.domain.model.MemoryRating.Forgot).solid
+                            val strongColor = com.example.ui.theme.memoryStateColor("Strong")
+                            val buildingColor = com.example.ui.theme.memoryStateColor("Building")
+                            val learningColor = com.example.ui.theme.memoryStateColor("Learning")
+                            val newColor = com.example.ui.theme.memoryStateColor("New")
+                            val relearnColor = com.example.ui.theme.memoryStateColor("NeedsRelearn")
                             DonutChart(
-                                data = listOf(strong.toFloat(), learning.toFloat(), building.toFloat(), newTopics.toFloat(), relearn.toFloat()),
-                                colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.tertiary, Color.Gray, relearnColor),
+                                data = listOf(strong.toFloat(), building.toFloat(), learning.toFloat(), newTopics.toFloat(), relearn.toFloat()),
+                                colors = listOf(strongColor, buildingColor, learningColor, newColor, relearnColor),
                                 modifier = Modifier.size(100.dp)
                             )
                             Spacer(modifier = Modifier.width(24.dp))
                             Column {
-                                StateRow(strings.strong, strong, MaterialTheme.colorScheme.primary)
+                                StateRow(strings.strong, strong, strongColor)
                                 Spacer(modifier = Modifier.height(8.dp))
-                                StateRow(strings.learning, learning, MaterialTheme.colorScheme.secondary)
+                                StateRow(if (isFarsiLanguage) "در حال ساخت" else if (strings.languageCode == "de") "Im Aufbau" else "Building", building, buildingColor)
                                 Spacer(modifier = Modifier.height(8.dp))
-                                StateRow(if (isFarsiLanguage) "در حال ساخت" else if (strings.languageCode == "de") "Im Aufbau" else "Building", building, MaterialTheme.colorScheme.tertiary)
+                                StateRow(strings.learning, learning, learningColor)
                                 Spacer(modifier = Modifier.height(8.dp))
-                                StateRow(if (isFarsiLanguage) "جدید" else if (strings.languageCode == "de") "Neu" else "New", newTopics, Color.Gray)
+                                StateRow(if (isFarsiLanguage) "جدید" else if (strings.languageCode == "de") "Neu" else "New", newTopics, newColor)
                                 Spacer(modifier = Modifier.height(8.dp))
                                 StateRow(strings.needsRelearn, relearn, relearnColor)
                             }
@@ -481,7 +484,7 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
                                 val decimal: (String) -> String = { if (strings.languageCode == "de") it.replace('.', ',') else digits(it) }
                                 val ll: (Double) -> String = { decimal(String.format(java.util.Locale.US, "%.3f", it)) }
                                 val pct: (Double) -> String = { decimal(String.format(java.util.Locale.US, "%.1f", it * 100)) }
-                                val date: (Long) -> String = { com.example.ui.i18n.AppDate.date(useJalali, it, isFarsiLanguage) }
+                                val date: (Long) -> String = { com.example.ui.i18n.AppDate.date(useJalali, it, strings.languageCode) }
                                 val active = status.active
                                 val latest = status.latestAttempt
                                 val standard = when (strings.languageCode) { "fa" -> "وزن‌های استاندارد FSRS-6"; "de" -> "Standardgewichte von FSRS-6"; else -> "Standard FSRS-6 weights" }
@@ -553,11 +556,13 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
                 }
                 
                 item {
-                    Text(if (isFarsiLanguage) "دشواری بر اساس موضوع" else if (strings.languageCode == "de") "Schwierigkeit nach Fach" else "Difficulty by Subject", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp))
+                    Text(if (isFarsiLanguage) "پایداری مباحث هر درس" else if (strings.languageCode == "de") "Gefestigte Themen nach Fach" else "Strength by Subject", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp))
                 }
                 
-                items(subjectDifficultyData.size) { i ->
-                    val data = subjectDifficultyData[i]
+                items(subjectStrengthData.size) { i ->
+                    val data = subjectStrengthData[i]
+                    val notYet = com.example.ui.theme.overdueTone().main
+                    val strongColor = com.example.ui.theme.memoryStateColor("Strong")
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
@@ -567,22 +572,24 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
                             Text(data.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Spacer(modifier = Modifier.height(8.dp))
                             Row(modifier = Modifier.fillMaxWidth()) {
-                                val totalVal = Math.max(1, data.strong + data.weak).toFloat()
-                                val weakWeight = data.weak / totalVal
+                                val totalVal = Math.max(1, data.strong + data.notYetStrong).toFloat()
+                                val weakWeight = data.notYetStrong / totalVal
                                 val strongWeight = data.strong / totalVal
                                 if (weakWeight > 0) {
-                                    Surface(modifier = Modifier.height(8.dp).weight(weakWeight), color = com.example.ui.theme.Overdue, shape = RoundedCornerShape(topStartPercent = 50, bottomStartPercent = 50, topEndPercent = if (strongWeight == 0f) 50 else 0, bottomEndPercent = if (strongWeight == 0f) 50 else 0)) {}
+                                    Surface(modifier = Modifier.height(8.dp).weight(weakWeight), color = notYet, shape = RoundedCornerShape(topStartPercent = 50, bottomStartPercent = 50, topEndPercent = if (strongWeight == 0f) 50 else 0, bottomEndPercent = if (strongWeight == 0f) 50 else 0)) {}
                                 }
                                 if (strongWeight > 0) {
-                                    Surface(modifier = Modifier.height(8.dp).weight(strongWeight), color = MaterialTheme.colorScheme.secondary, shape = RoundedCornerShape(topEndPercent = 50, bottomEndPercent = 50, topStartPercent = if (weakWeight == 0f) 50 else 0, bottomStartPercent = if (weakWeight == 0f) 50 else 0)) {}
+                                    Surface(modifier = Modifier.height(8.dp).weight(strongWeight), color = strongColor, shape = RoundedCornerShape(topEndPercent = 50, bottomEndPercent = 50, topStartPercent = if (weakWeight == 0f) 50 else 0, bottomStartPercent = if (weakWeight == 0f) 50 else 0)) {}
                                 }
                             }
                             Spacer(modifier = Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                val nWeak = if (isFarsiLanguage) com.example.ui.i18n.PersianDate.faDigits(data.weak) else data.weak.toString()
+                                val nWeak = if (isFarsiLanguage) com.example.ui.i18n.PersianDate.faDigits(data.notYetStrong) else data.notYetStrong.toString()
                                 val nStrong = if (isFarsiLanguage) com.example.ui.i18n.PersianDate.faDigits(data.strong) else data.strong.toString()
-                                Text(if (isFarsiLanguage) "$nWeak ضعیف" else if (strings.languageCode == "de") "$nWeak schwach" else "$nWeak Weak", style = MaterialTheme.typography.bodySmall, color = com.example.ui.theme.Overdue)
-                                Text(if (isFarsiLanguage) "$nStrong قوی" else if (strings.languageCode == "de") "$nStrong stark" else "$nStrong Strong", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                // The state labels' own words. "Weak" counted every new and building topic, while the Library's
+                                // "Weak" filter lists only topics that are being learned, relearned or have lapsed.
+                                Text(if (isFarsiLanguage) "$nWeak هنوز پایدار نشده" else if (strings.languageCode == "de") "$nWeak noch nicht gefestigt" else "$nWeak not strong yet", style = MaterialTheme.typography.bodySmall, color = notYet)
+                                Text(if (isFarsiLanguage) "$nStrong پایدار" else if (strings.languageCode == "de") "$nStrong gefestigt" else "$nStrong strong", style = MaterialTheme.typography.bodySmall, color = strongColor)
                             }
                         }
                     }
@@ -596,14 +603,6 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
             val sharedPrefs = remember { limitContext.getSharedPreferences("medreview_settings", Context.MODE_PRIVATE) }
             val limitValue = com.example.domain.srs.MedScheduler.safeDailyLimit(sharedPrefs.getFloat("daily_review_limit", 50f))
             
-            val todayCalendar = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }
-            val todayStart = todayCalendar.timeInMillis
-            
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -613,7 +612,7 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
             ) {
                 item {
                     Text(
-                        text = if (isFarsiLanguage) "پیش‌بینی حجم دروس" else if (strings.languageCode == "de") "Vorschau (nächste 10 Tage)" else "Review Forecast (Next 10 Days)",
+                        text = if (isFarsiLanguage) "پیش‌بینی مرورها (۱۰ روز آینده)" else if (strings.languageCode == "de") "Vorschau (nächste 10 Tage)" else "Review Forecast (Next 10 Days)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -635,7 +634,7 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
                     val dayHeader = when (i) {
                         0 -> if (isFarsiLanguage) "امروز" else if (strings.languageCode == "de") "Heute" else "Today"
                         1 -> if (isFarsiLanguage) "فردا" else if (strings.languageCode == "de") "Morgen" else "Tomorrow"
-                        else -> com.example.ui.i18n.AppDate.weekdayDate(useJalali, dayNameCalendar.timeInMillis, isFarsiLanguage)
+                        else -> com.example.ui.i18n.AppDate.weekdayDate(useJalali, dayNameCalendar.timeInMillis, strings.languageCode)
                     }
                     
                     val reviewCount = dueInDay.size
@@ -650,7 +649,7 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
                             containerColor = when {
                                 reviewCount == 0 -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
                                 reviewCount > limitValue -> over.main.copy(alpha = 0.10f)
-                                reviewCount > limitValue / 2 -> HighYieldOrange.copy(alpha = 0.08f)
+                                reviewCount > limitValue / 2 -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.08f)
                                 else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.1f)
                             }
                         ),
@@ -658,7 +657,7 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
                             1.dp,
                             when {
                                 reviewCount > limitValue -> over.main.copy(alpha = 0.5f)
-                                reviewCount > limitValue / 2 -> HighYieldOrange.copy(alpha = 0.4f)
+                                reviewCount > limitValue / 2 -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f)
                                 else -> MaterialTheme.colorScheme.outlineVariant
                             }
                         ),
@@ -693,7 +692,7 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
                                         containerColor = when {
                                             reviewCount == 0 -> MaterialTheme.colorScheme.surfaceVariant
                                             reviewCount > limitValue -> over.main
-                                            reviewCount > limitValue / 2 -> HighYieldOrange
+                                            reviewCount > limitValue / 2 -> MaterialTheme.colorScheme.tertiary
                                             else -> MaterialTheme.colorScheme.primary
                                         }
                                     ),
@@ -712,6 +711,7 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
                                         color = when {
                                             reviewCount == 0 -> MaterialTheme.colorScheme.onSurfaceVariant
                                             reviewCount > limitValue -> over.onSolid
+                                            reviewCount > limitValue / 2 -> MaterialTheme.colorScheme.onTertiary
                                             else -> MaterialTheme.colorScheme.onPrimary
                                         }
                                     )
@@ -762,7 +762,7 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
                                                 Text(
                                                     text = strings.highYield, // "Important" / "مهم"
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = HighYieldOrange,
+                                                    color = MaterialTheme.colorScheme.tertiary, // legible in both themes
                                                     fontWeight = FontWeight.Bold
                                                 )
                                             }
@@ -784,10 +784,13 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
                                             ) {
                                                 Text(
                                                     text = unitSubject.name.uppercase(),
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                    // Bounded: a long subject name squeezed the topic's title to nothing.
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).widthIn(max = 112.dp),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = badgeColor
+                                                    color = badgeColor,
+                                                    maxLines = 1,
+                                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                                 )
                                             }
                                         }
@@ -852,6 +855,11 @@ fun ProgressScreen(repository: MedReviewRepository, onNavigateToSettings: () -> 
     }
 }
 
+/** The whole-number step of a count axis that reaches [max] in at most four steps. */
+internal fun countStep(max: Float): Int =
+    listOf(1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000).firstOrNull { it >= max / 4f }
+        ?: (kotlin.math.ceil(max / 4000f).toInt() * 1000)
+
 /**
  * One of Progress's 14-day charts: x = 0..13 is thirteen days ago .. today (the view model's indexing).
  *
@@ -873,7 +881,7 @@ private fun FourteenDayChart(model: ChartEntryModel, bars: Boolean, percent: Boo
     // The y axis: 0-100% in quarters, or counts on a "nice" whole-number step with at most five ticks.
     val (top, steps) = if (percent) 100f to 4 else {
         val max = maxOf(model.maxY, 1f)
-        val step = listOf(1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000).first { it >= max / 4f }
+        val step = countStep(max)
         val top = kotlin.math.ceil(max / step).toInt().coerceAtLeast(1) * step
         top.toFloat() to top / step
     }
@@ -938,6 +946,8 @@ private fun FourteenDayChart(model: ChartEntryModel, bars: Boolean, percent: Boo
             itemPlacer = remember(steps) { com.patrykandpatrick.vico.core.axis.AxisItemPlacer.Vertical.default(maxItemCount = steps + 1) },
         ),
         bottomAxis = rememberBottomAxis(
+            // No side padding: on a 320 dp phone it left the last label, today, too little room and printed "…" instead.
+            label = com.patrykandpatrick.vico.compose.axis.axisLabelComponent(horizontalPadding = 0.dp),
             valueFormatter = xLabels,
             // Every other day, ending on today.
             itemPlacer = remember { com.patrykandpatrick.vico.core.axis.AxisItemPlacer.Horizontal.default(spacing = 2, offset = 1) },

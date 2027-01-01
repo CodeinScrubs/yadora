@@ -1,8 +1,8 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -174,7 +174,8 @@ fun JalaliDatePickerDialog(
                                                 if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0f),
                                                 CircleShape,
                                             )
-                                            .clickable(enabled = allowed(d)) { day = d },
+                                            // The chosen day is announced as chosen; it was told apart by its colour only.
+                                            .selectable(selected = selected, enabled = allowed(d)) { day = d },
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(

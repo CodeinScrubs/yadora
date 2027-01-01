@@ -29,6 +29,15 @@ class NoteLinksTest {
         assertEquals(listOf("https://example.com/d"), urls("more at https://example.com/d…"))
     }
 
+    /** Direction marks and half-spaces that a Persian keyboard or a paste leaves beside an address (2027-01-01). */
+    @Test fun `invisible marks after an address are left out`() {
+        for (mark in listOf("\u200E", "\u200F", "\u202C", "\u2069", "\uFEFF", "\u00A0", "\u200C")) {
+            assertEquals("U+%04X".format(mark[0].code), listOf("https://example.com/a"), urls("منبع https://example.com/a$mark را بخوان"))
+        }
+        // Inside a Persian address a half-space is a letter like any other.
+        assertEquals(listOf("https://fa.wikipedia.org/wiki/بیماری\u200Cها"), urls("https://fa.wikipedia.org/wiki/بیماری\u200Cها."))
+    }
+
     @Test fun `ranges point at the address inside the text`() {
         val text = "read https://a.org/x. then rest"
         val f = NoteLinks.find(text).single()

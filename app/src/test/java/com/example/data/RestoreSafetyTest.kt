@@ -244,6 +244,42 @@ class RestoreSafetyTest {
         assertEquals(0.90, MedScheduler.userRetention, 1e-6) // kept as a Float
     }
 
+    /** The reminder time and the exam date were checked like a topic's dates, and one bad one refused the whole library. */
+    @Test
+    fun `a reminder time or an exam date of the wrong kind does not cost the restore`() = runBlocking {
+        topic("A")
+        val prefs = app.getSharedPreferences("medreview_settings", Context.MODE_PRIVATE)
+        prefs.edit().putInt("reminder_hour", 7).putInt("reminder_minute", 30).putLong("exam_date", 1_800_000_000_000L).commit()
+        val file = JSONObject(BackupManager.buildBackupJson(app))
+        file.getJSONObject("settings").put("reminder_hour", "eight").put("reminder_minute", 30.5).put("exam_date", "June")
+        assertEquals(1, BackupManager.restoreFromJson(app, file.toString()))
+        for (key in listOf("reminder_hour", "reminder_minute", "exam_date")) assertFalse("$key goes to its default", prefs.contains(key))
+
+        file.getJSONObject("settings").put("reminder_hour", 99).put("reminder_minute", 15.0).put("exam_date", 1_800_000_000_000L)
+        assertEquals(1, BackupManager.restoreFromJson(app, file.toString()))
+        assertEquals("out of range is brought into it", 23, prefs.getInt("reminder_hour", -1))
+        assertEquals("15.0 is a whole number", 15, prefs.getInt("reminder_minute", -1))
+        assertEquals(1_800_000_000_000L, prefs.getLong("exam_date", 0L))
+        // A topic's own dates stay strict.
+        file.getJSONArray("studyUnits").getJSONObject(0).put("nextReviewAt", "soon")
+        assertTrue(runCatching { BackupManager.restoreFromJson(app, file.toString()) }.isFailure)
+    }
+
+    /** "Every topic is erased" includes the long notes the topic form kept aside, and the folder it was allowed to use. */
+    @Test
+    fun `delete all data takes the half-written notes and the backup folder's permission`() = runBlocking {
+        val drafts = com.example.ui.add.DraftTextSaver(com.example.ui.add.DraftTextSaver.dir(app))
+        val saved = drafts.store("a private note ".repeat(3_000))
+        assertTrue(drafts.load(saved) != null)
+        val folder = android.net.Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AYadora")
+        AutoBackup.enable(app, folder)
+        assertEquals(1, app.contentResolver.persistedUriPermissions.size)
+        BackupManager.deleteAllData(app)
+        assertEquals(null, drafts.load(saved))
+        assertFalse(AutoBackup.isOn(app))
+        assertEquals("the app keeps no access to the folder", 0, app.contentResolver.persistedUriPermissions.size)
+    }
+
     /** Swiped away until the next reminder: after a restore the same id can be another topic. */
     @Test
     fun `a restore forgets which topics were swiped away`() = runBlocking {

@@ -4,10 +4,14 @@ import kotlin.math.exp
 import kotlin.math.pow
 
 /**
- * FSRS — the Free Spaced Repetition Scheduler (the modern DSR memory model).
+ * FSRS-5, FROZEN for replay (the Free Spaced Repetition Scheduler's DSR memory model). New reviews are scheduled by
+ * [Fsrs6]; this file only reproduces the schedules reviews made before it were given.
  *
- * This is a faithful Kotlin implementation of the **FSRS-5** update rules. It is pure Kotlin
- * (no Android dependencies) so it is fully deterministic and unit-testable.
+ * So do not correct it. It differs from the reference in the details that py-fsrs's own vectors later found in this
+ * project's transcription: the clamped mean-reversion target, the bound on a lapse, no floor on the same-day multiplier,
+ * and stability kept between 0.01 and 3,650 days. It keeps them on purpose, because a correction would rewrite the
+ * schedules people actually had (CLAUDE.md, "FSRS-5 carries the same four deviations ON PURPOSE"). Pure Kotlin, no
+ * Android, deterministic.
  *
  * A study unit's memory is summarised by two stored values:
  *  - **stability**  S : the number of days for recall probability to fall from 100% to 90%.
@@ -17,10 +21,8 @@ import kotlin.math.pow
  * via [retrievability]; it is never stored, so it can never go stale (a real bug in the previous
  * scheduler was storing R computed *after* updating S).
  *
- * IMPORTANT: [FsrsParameters.DEFAULT_WEIGHTS] are the published FSRS-5 defaults. They are tunable
- * constants meant to be re-trained on real review data later. Before relying on exact numeric
- * output in production, cross-check the formulas and defaults against the reference implementation
- * (github.com/open-spaced-repetition/py-fsrs).
+ * [FsrsParameters.DEFAULT_WEIGHTS] are the published FSRS-5 defaults, and they stay as they are. What is fitted to a
+ * learner is an FSRS-6 weight set ([Fsrs6Optimizer]).
  */
 
 /** A review grade. [value] is the canonical FSRS grade: Again=1, Hard=2, Good=3, Easy=4. */
@@ -57,7 +59,7 @@ class FsrsParameters(
     companion object {
         /**
          * Published FSRS-5 default parameters (w0..w18). w0..w3 are the initial stabilities for
-         * Again/Hard/Good/Easy. These are defaults; retrain on user data for best accuracy.
+         * Again/Hard/Good/Easy.
          */
         val DEFAULT_WEIGHTS = doubleArrayOf(
             0.40255, 1.18385, 3.173, 15.69105, 7.1949, 0.5345, 1.4604, 0.0046, 1.54575,

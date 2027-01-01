@@ -166,16 +166,6 @@ internal fun nearDayWord(dueAt: Long, now: Long, zone: java.time.ZoneId, languag
     }
 }
 
-/** True if [earlier] falls on an earlier local calendar day than [later]. */
-private fun isEarlierLocalDay(earlier: Long, later: Long): Boolean {
-    val c = java.util.Calendar.getInstance()
-    c.timeInMillis = earlier
-    val ey = c.get(java.util.Calendar.YEAR); val ed = c.get(java.util.Calendar.DAY_OF_YEAR)
-    c.timeInMillis = later
-    val ly = c.get(java.util.Calendar.YEAR); val ld = c.get(java.util.Calendar.DAY_OF_YEAR)
-    return ey < ly || (ey == ly && ed < ld)
-}
-
 @Suppress("UNCHECKED_CAST")
 class ReviewViewModelFactory(
     private val application: android.app.Application,
@@ -1146,10 +1136,10 @@ fun ReviewSessionScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
-                            // Study-count badge: count the original study too if this topic was back-dated
-                            // (studied before it was added), so a back-dated topic's first review reads "2nd study".
-                            val studiedBeforeAdded = isEarlierLocalDay(currentUnit.studiedAt, currentUnit.createdAt)
-                            val repNum = currentUnit.reviewCount + 1 + (if (studiedBeforeAdded) 1 else 0)
+                            // Study-count badge. The first rating IS the log of the first study, back-dated or not
+                            // (YADORA-2), so the count of logs says it all: one more was added for a topic studied before
+                            // it was added, and its first review read "3rd study" (found 2027-01-01).
+                            val repNum = currentUnit.reviewCount + 1
                         
                             val lastDateStr = currentUnit.lastReviewedAt?.let {
                                 val diffMs = System.currentTimeMillis() - it
@@ -1165,7 +1155,7 @@ fun ReviewSessionScreen(
                                     when (strings.languageCode) { "fa" -> "${num(hrs)} ساعت پیش"; "de" -> "vor ${hrs} Std."; else -> "${hrs}h ago" }
                                  } else {
                                     val days = hrs / 24
-                                    when (strings.languageCode) { "fa" -> "${num(days)} روز پیش"; "de" -> "vor ${days} Tagen"; else -> "${days}d ago" }
+                                    when (strings.languageCode) { "fa" -> "${num(days)} روز پیش"; "de" -> if (days == 1) "vor 1 Tag" else "vor ${days} Tagen"; else -> "${days}d ago" }
                                 }
                             } ?: (when (strings.languageCode) { "fa" -> "هرگز"; "de" -> "Nie"; else -> "Never" })
 
@@ -1176,7 +1166,7 @@ fun ReviewSessionScreen(
                                 // button had shown as 77.8 read 77.7 here), without a trailing ".0".
                                 val tenths = Math.round(currentUnit.currentIntervalDays * 10) / 10.0
                                 val rounded = if (tenths % 1.0 == 0.0) tenths.toLong().toString() else tenths.toString()
-                                when (strings.languageCode) { "fa" -> "${num(rounded)} روز"; "de" -> "${rounded.replace('.', ',')} Tage"; else -> "$rounded days" }
+                                when (strings.languageCode) { "fa" -> "${num(rounded)} روز"; "de" -> if (rounded == "1") "1 Tag" else "${rounded.replace('.', ',')} Tage"; else -> if (rounded == "1") "1 day" else "$rounded days" }
                             }
 
                             // ONE line: which study this is, and the gap and time since the last one. The stage is already in the
@@ -1335,9 +1325,14 @@ fun ReviewSessionScreen(
                         // FIRST RATING: the learner just studied this — rate how difficult the topic was.
                         Text(when (strings.languageCode) { "fa" -> "این مبحث چقدر سخت بود؟"; "de" -> "Wie schwer war dieses Thema?"; else -> "How difficult was this topic?" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(
-                            // The schedule counts from the moment of this rating, so rating right after
-                            // studying keeps the first review honest; say so.
-                            when (strings.languageCode) {
+                            // The schedule counts from the moment of this rating, so rating right after studying keeps the
+                            // first review honest; say so. A topic the learner back-dated counts from its study day, which
+                            // the next step shows and can change ("Studied: …").
+                            if (reviewedOnEpochDay != null) when (strings.languageCode) {
+                                "fa" -> "اولین مرورت از روز مطالعه حساب می‌شود؛ در مرحلهٔ بعد می‌توانی روز را عوض کنی."
+                                "de" -> "Die erste Wiederholung zählt ab dem Lerntag; im nächsten Schritt kannst du ihn ändern."
+                                else -> "Your first review counts from the day you studied it; you can change that day in the next step."
+                            } else when (strings.languageCode) {
                                 "fa" -> "اولین مرورت از همین لحظه زمان‌بندی می‌شود؛ پس بهتر است همان روزی که خواندی ثبتش کنی."
                                 "de" -> "Die erste Wiederholung wird ab jetzt geplant — am besten also am Lerntag selbst bewerten."
                                 else -> "Your first review is scheduled from this moment, so rate it on the day you studied it."
@@ -1632,7 +1627,7 @@ private fun ReviewDayChip(
         0L -> if (fa) "امروز" else if (de) "heute" else "today"
         1L -> if (fa) "دیروز" else if (de) "gestern" else "yesterday"
         else -> com.example.ui.i18n.AppDate.weekdayDate(
-            useJalali, day.atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(), fa,
+            useJalali, day.atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(), languageCode,
         )
     }
     val chosen = chosenEpochDay?.let { java.time.LocalDate.ofEpochDay(it) } ?: today

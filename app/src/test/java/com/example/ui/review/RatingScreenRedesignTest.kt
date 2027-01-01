@@ -102,7 +102,7 @@ class RatingScreenRedesignTest {
 
         val expectedDay = ReviewDay.day(studiedAt, zone)
         val expectedMillis = expectedDay.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
-        val expectedLabel = com.example.ui.i18n.AppDate.weekdayDate(false, expectedMillis, false)
+        val expectedLabel = com.example.ui.i18n.AppDate.weekdayDate(false, expectedMillis, "en")
         waitForText("Studied: $expectedLabel")
         // The selected historical study date must remain present in its own menu, even though it is older than seven days.
         compose.onNodeWithText("Studied: $expectedLabel").performClick()

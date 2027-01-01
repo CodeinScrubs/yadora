@@ -7,6 +7,11 @@ import com.example.data.local.entity.ReviewLogEntity
 import com.example.data.local.entity.StudyUnitEntity
 import com.example.notifications.NotificationScheduler
 import com.example.ui.today.DayBounds
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -18,6 +23,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 
 /**
  * The pilot's view of the daily load and of updates (export v15, 2026-10-03). Study is irregular, and whether a year of
@@ -132,6 +139,38 @@ class DailySnapshotTest {
     }
 
     /** A setting the plan depends on: one event per real change, none for a drag that ended where it began. */
+    /** Android stopped the worker between the event and its mark, and the owner's phone recorded one change twice. */
+    @Test
+    fun `a recorder stopped half-way records nothing twice`() = runBlocking {
+        suspend fun recorded() = app.database.eventLogDao().getAll().groupingBy { it.type }.eachCount()
+        // Stopped as it resumes for the nth time: before the event, between the event and its mark, after both.
+        for (n in 1..12) {
+            val zone = ZoneId.of(if (n % 2 == 0) "America/New_York" else "Asia/Tokyo")
+            val now = LocalDate.of(2026, 11, n).atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val before = recorded()
+            val job = Job()
+            val resumed = AtomicInteger()
+            val stopping = object : CoroutineDispatcher() {
+                override fun dispatch(context: CoroutineContext, block: Runnable) {
+                    if (resumed.incrementAndGet() == n) job.cancel()
+                    Dispatchers.IO.dispatch(context, block)
+                }
+            }
+            CoroutineScope(job + stopping).launch {
+                TimeZoneLog.recordIfChanged(app, zone)
+                DailySnapshot.recordOnce(app, now)
+                AppVersionLog.recordIfChanged(app, versionCode = 100 + n, installed = 1L)
+            }.join()
+            TimeZoneLog.recordIfChanged(app, zone)
+            DailySnapshot.recordOnce(app, now)
+            AppVersionLog.recordIfChanged(app, versionCode = 100 + n, installed = 1L)
+            val after = recorded()
+            for (type in listOf(TimeZoneLog.EVENT, DailySnapshot.EVENT, AppVersionLog.EVENT)) {
+                assertEquals("$type, stopped at $n", (before[type] ?: 0) + 1, after[type])
+            }
+        }
+    }
+
     @Test
     fun `a settings change is logged once, with the value it replaced`() = runBlocking {
         assertNull("no change, no event", SettingsChangeLog.detail(SettingsChangeLog.DAILY_LIMIT, "50", "50"))
