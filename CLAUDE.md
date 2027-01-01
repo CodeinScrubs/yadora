@@ -2024,6 +2024,15 @@ These were decided deliberately. Re-suggesting them wastes a session:
     Undo; list and notifications in step; 13 of 13 logs replayed, and the calibration scale recomputed to ten decimals.
     Gotcha: in alarm mode the reminder stays as a pop-up over the top 365 px of an unlocked phone; a scripted tap there
     hits its buttons ("Review" opens Today) while `uiautomator dump` still shows the app underneath.
+  - **On emulators** (the final build): over the exact 1.1 on Android 8 and over 1.1.2 on Android 16 the update added the
+    APP_VERSION event and changed no other row or setting; 2,100 random monkey events (700 with "Don't keep activities", 1,400
+    at font scale 1.3) without a crash (they saved no rating, so they tested the screens only); the full-screen ringer woke a
+    sleeping Android 8 at its second, and Dismiss closed it and left the topic notifications. 400 more random learners (seeds
+    301-460 and 541-780) passed, and 8,510 reviews in the exports replayed exactly (reviews of merged topics are not comparable
+    and are counted apart). Gotcha: an Android 8 emulator without a navigation bar (`qemu.hw.mainkeys=1`) crashes its OWN
+    System UI when anything opens over the lock screen; `setprop qemu.hw.mainkeys 0`, then `stop; start`, before a ringer test.
+  - **Not checked:** 1.1.3 over real days of Doze and battery saver, and the full-screen ringer and the widget on the Samsung
+    with this build.
 - Exact alarms: ONLY `SCHEDULE_EXACT_ALARM` is declared (user-grantable; inexact
   fallback + Reminder Health + permission-regrant receiver handle denial).
   `USE_EXACT_ALARM` was removed 2026-07 per Play policy (declare one, not both).
